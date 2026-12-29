@@ -7,7 +7,7 @@ FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada
 # 和 Paperspace 的 notebook 一样是 Ubuntu 22.04。torch 自带 CUDA 12.8 的库，所以不用再装 CUDA。显卡驱动由机器提供。
 FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-ENV LANG=C.UTF-8 SHELL=/bin/bash
+ENV LANG=C.UTF-8 SHELL=/bin/bash TERMINFO_DIRS=/etc/terminfo:/lib/terminfo:/usr/share/terminfo
 
 # build-essential：Triton 第一次用显卡时要在机器上编译一小段 C 代码。其余是训练脚本和日常要用的小工具。
 RUN export DEBIAN_FRONTEND=noninteractive; \

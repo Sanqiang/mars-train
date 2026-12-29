@@ -1,23 +1,26 @@
 # 训练镜像 mars-train
 
-一个 Docker 镜像，装好了你现在两种训练的环境和代码。换一台有 A100 80GB 的机器，拉下来就能训练，不用再花 10 到 15 分钟装包。
+一个公开的 Docker 镜像，装好了两种训练的环境和代码。换一台有 A100 80GB 的机器，拉下来就能用，不用再装包，版本也不会变。
 
-| 训练 | 环境 | 代码在容器里的位置 | 怎么启动 |
-|---|---|---|---|
-| 裁判 SFT（Qwen3.8-27B LoRA） | `/tmp/judge-sft` | `/notebooks/judge_data` | `bash /notebooks/judge_data/start_sft.sh` |
-| GRPO 和其他 RL 算法（Qwen3.5-2B 写会议摘要） | `/tmp/mixed-grpo` | `/notebooks/rl/meeting` | `bash /notebooks/rl/meeting/run_rl.sh grpo` |
+```
+ghcr.io/sanqiang/mars-train:latest
+```
 
-- **版本和当初一样**：Python 3.11.7、torch 2.10.0（CUDA 12.8）、vLLM 0.19.1、transformers 5.27.1。两套环境的 197 和 199 个包，和 W&B 记下的那两次训练逐个对过，没有差别。
-- **两套环境为什么分开**：27B 必须用 flash-linear-attention 0.6.0，GRPO 用的是 0.6.1。
-- **命令和路径都没变**，和 Paperspace 上一样。`rl` 就是 `RL算法` 文件夹，`run_rl.sh grpo` 的默认设置就是 v2r1。
+| 训练 | 怎么启动 | 上过显卡吗 |
+|---|---|---|
+| 裁判 SFT：Qwen3.8-27B 加 LoRA | `bash /notebooks/judge_data/start_sft.sh` | 在 A100 上跑过 281 步（一共 576 步） |
+| GRPO 和其他 RL 算法：Qwen3.5-2B 写会议摘要 | `bash /notebooks/rl/meeting/run_rl.sh grpo` | **还没有**。这是重写过的程序，设置和跑完的 v2r1 一样 |
+
+- **版本和当初一样**：Python 3.11.7、torch 2.10.0（CUDA 12.8）、vLLM 0.19.1、transformers 5.27.1。W&B 记下了那两次训练各装了什么：GRPO 197 个包，裁判 SFT 199 个包，镜像里逐个对过，没有差别。
+- **为什么有两套环境**：27B 必须用 flash-linear-attention 0.6.0，GRPO 用的是 0.6.1。它们在 `/tmp/judge-sft` 和 `/tmp/mixed-grpo`，启动脚本自己会用对。
 
 ## 镜像里没有什么
 
 | 没有 | 从哪来 |
 |---|---|
-| 密钥 | 启动时给（下面有例子），或者在终端里按提示粘贴。镜像和 GitHub 仓库里都不放 |
-| 会议数据、关键事实清单、训练断点 | `/storage`。在 Paperspace 上是现成的；换到别的机器，要先把这些文件拷过去 |
-| 模型权重 | 第一次启动时自动从 Hugging Face 下载，版本固定：2B 约 5 GB，27B 约 56 GB |
+| 密钥 | 启动时给，或者在终端里按提示粘贴 |
+| 会议数据、关键事实清单、训练断点 | `/storage`。Paperspace 上是现成的，换到别的机器要先拷过去 |
+| 模型权重 | 启动脚本自动从 Hugging Face 下载，版本固定：2B 约 5 GB，27B 约 56 GB。Paperspace 关机会清空 `/tmp`，所以每次开机都要重新下载 |
 
 ## 在 Paperspace 上用
 
@@ -25,9 +28,8 @@
 
 | 栏目 | 填什么 |
 |---|---|
-| Container Name | `你的DockerHub用户名/mars-train:标签` |
-| Registry Username | 你的 Docker Hub 用户名 |
-| Registry Password | Docker Hub 的访问令牌（只读的就行） |
+| Container Name | `ghcr.io/sanqiang/mars-train:latest` |
+| Registry Username、Registry Password | 空着，镜像是公开的 |
 | Command | 下面这一行 |
 
 ```
@@ -38,37 +40,44 @@ jupyter lab --allow-root --ip=0.0.0.0 --no-browser --ServerApp.trust_xheaders=Tr
 
 ## 在别的机器上用
 
-机器要有 A100 80GB、NVIDIA 驱动 570 或更新、Docker 和 NVIDIA Container Toolkit。
+机器要有 A100 80GB、NVIDIA 驱动 570 或更新、Docker 和 NVIDIA Container Toolkit。先启动，再进去：
 
 ```bash
-docker run --gpus all --shm-size=16g -it -v /data/storage:/storage -v /data/models:/tmp/models --env-file keys.env 你的DockerHub用户名/mars-train:标签
+docker run -d --name mars --gpus device=0 --shm-size=16g -v /data/storage:/storage -v /data/notebooks:/notebooks -v /data/tmp:/tmp --env-file keys.env ghcr.io/sanqiang/mars-train:latest
 ```
 
-- `/data/storage` 换成放数据和断点的文件夹。裁判 SFT 还要在容器里留约 60 GB，用来合并每次验证的模型。
-- `keys.env` 自己写，一行一个，例如 `WANDB_API_KEY=……`、`OPENAI_API_KEY=……`。裁判 SFT 不需要 OpenAI 的密钥。这个文件别上传到任何地方。
+```bash
+docker exec -it mars bash
+```
+
+- **三个文件夹**：`/data/storage` 放数据和断点，`/data/notebooks` 放代码和日志，`/data/tmp` 放下载的模型。都在容器外面，删掉容器也不会丢。裁判 SFT 要求 `/data/tmp` 有约 115 GB 空位。
+- **密钥**：自己写一个 `keys.env`，一行一个，例如 `WANDB_API_KEY=……`、`OPENAI_API_KEY=……`。裁判 SFT 不需要 OpenAI 的密钥。这个文件别上传到任何地方。
+- **离开**：输入 `exit`，训练继续跑。`docker stop mars` 才会停下，断点还在。
+- **显卡只给一块**：给两块以上，训练脚本会出错。
 
 ## 进去以后
 
 | 命令 | 做什么 |
 |---|---|
-| `train-check` | 查环境、显卡、硬盘、数据、断点、密钥，缺什么一目了然。不花钱 |
+| `train-check` | 查环境、显卡、硬盘、数据、断点、密钥，看还缺什么。有显卡时会真的算一小段。不花钱 |
 | `bash /notebooks/judge_data/start_sft.sh` | 启动裁判 SFT，有断点就接着跑。加 `--status` 看进度 |
 | `bash /notebooks/rl/meeting/run_rl.sh grpo --check` | 只检查 GRPO 的数据和设置，不花钱 |
-| `bash /notebooks/rl/meeting/run_rl.sh grpo` | 启动 GRPO。裁判 Luna 按次收费，跑满 420 步约 $30 |
+| `RL_MAX_STEPS=10 RL_RUN_SUFFIX=-trial bash /notebooks/rl/meeting/run_rl.sh grpo` | 先试 10 步。裁判 Luna 按次收费，约 $0.7 |
+| `bash /notebooks/rl/meeting/run_rl.sh grpo` | 完整的 420 步，约 $30。换成别的算法名字，就训练别的算法 |
 
-`/notebooks` 里已经有的文件，镜像不会去动。所以在机器上改过的代码不会丢，但换了新镜像也不会自动更新：想用新镜像里的代码，先把旧文件夹改名，再运行 `train-prepare`。
+`/notebooks` 里已经有的文件，镜像不会去动。所以改过的代码不会丢，但换了新镜像也不会自动更新：想用新镜像里的代码，先把旧文件夹改名，再运行 `train-prepare`。
 
 ## 改了代码，重新做镜像
 
-1. 在这台 Mac 上运行 `python3 组装.py`，它把配方和最新的代码放进 `repo/`，并检查里面没有密钥。
+1. 运行 `python3 组装.py`，它把配方和最新的代码放进 `repo/`，并检查里面没有密钥。
 2. 把 `repo/` 里有变化的文件传到 GitHub 仓库。
-3. 在 GitHub 上点 Actions → 打包训练镜像 → Run workflow。约半小时后，新镜像会出现在 Docker Hub，标签是日期加代码编号。
+3. 在 GitHub 上点 Actions → 打包训练镜像 → Run workflow。做好以后，`latest` 就是新镜像，另外还有一个带日期的标签。
 
-仓库要填两样东西（Settings → Secrets and variables → Actions）：Variables 里的 `DOCKERHUB_USERNAME`，Secrets 里的 `DOCKERHUB_TOKEN`。镜像里有训练代码，所以上传前会先确认 Docker Hub 上的仓库是私有的，不是就停下。
+仓库和镜像都是公开的，所以密钥、会议内容、用它们训练出来的模型，都不要放进来。
 
 ## 检查过什么
 
-打包时自动检查，有一项不过就不上传：
+打包时自动检查，有一项不过就不会发布：
 
 - 每个包的版本和文件指纹，能不能加载，编译器能不能用。
 - 断网时，两种训练的准备脚本都能走完，不用再装任何东西。
@@ -76,4 +85,4 @@ docker run --gpus all --shm-size=16g -it -v /data/storage:/storage -v /data/mode
 - 裁判 SFT 读数据、分词、排训练计划、算验证分数。
 - JupyterLab 用 Paperspace 的启动命令能打开。
 
-**没有检查过：真正的显卡训练。** GitHub 的机器没有显卡。第一次在 A100 上用时，先运行 `train-check`，它会真的算一遍。
+**没有检查过：真正的显卡训练。** GitHub 的机器没有显卡。第一次在 A100 上用时，先运行 `train-check`。
