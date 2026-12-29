@@ -39,9 +39,11 @@ jobs:
           docker build --progress plain --provenance=false --build-arg REVISION="$GITHUB_SHA" --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$IMAGE:$TAG" .
           docker image ls "$IMAGE"; df -h / | tail -1
       - name: 检查镜像
-        run: docker run --rm --network none -v "$PWD/tests:/tests:ro" "$IMAGE:$TAG" bash /tests/in_image.sh
+        run: docker run --rm --network none -e HF_TOKEN=made-up-for-the-test -v "$PWD/tests:/tests:ro" "$IMAGE:$TAG" bash /tests/in_image.sh
       - name: 检查裁判 SFT 读数据那几步
         run: docker run --rm -v "$PWD/tests:/tests:ro" "$IMAGE:$TAG" bash /tests/judge_check.sh
+      - name: 装作 vast.ai 开一次机（SSH 和 Jupyter）
+        run: bash tests/like_vast.sh "$IMAGE:$TAG"
       - name: 放到 ghcr.io
         if: inputs.push
         env:
