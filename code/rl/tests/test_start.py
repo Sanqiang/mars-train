@@ -20,7 +20,7 @@ PYTHON = f'''#!/bin/bash
 case "$*" in
   *'import json, sys'*) exec {sys.executable} "$@" ;;
 ''' + '''  *'import accelerate'*) [[ -f "$PLACE/accelerate" ]]; exit ;;
-  *'connect().steps()'*) cat "$PLACE/b2steps" 2>/dev/null ;;
+  *'connect().steps()'*) [[ -z "${B2_SILENT:-}" ]] || exit 1; cat "$PLACE/b2steps" 2>/dev/null || true ;;
   *snapshot_download*) echo "LOAD ${*:3}"; mkdir -p "${@: -1}"; echo '{}' > "${@: -1}/config.json" ;;
   -\\ *|-) cat > /dev/null; echo "CHECK teacher=${OPD_TEACHER:-}" ;;
   *train_*) echo "TRAINER $*"; env | grep -E '^(OPD|RL|HF|USE|DISTILL|GRPO|MIXED|STUDENT|OPENAI|WANDB|CUDA)' | sort ;;
@@ -180,10 +180,16 @@ with tempfile.TemporaryDirectory() as t:
     (m / 'b2steps').write_text('20 40\n')
     code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2)
     check('B2 holds checkpoints of this run, and nothing is here: it does not begin again unasked', code == 2 and 'RL_B2=1 goes on' in lines[-1], lines)
+    (m / 'storage/checkpoints/baseline-mixed-grpo').mkdir(parents=True)
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2)
+    check('nor when only an empty folder is here', code == 2 and 'RL_B2=1 goes on' in lines[-1], lines)
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, B2_SILENT='1')
+    check('nor when B2 does not answer', code == 2 and 'did not say' in lines[-1], lines)
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **{**B2, 'B2_BUCKET': ''}, B2_SILENT='1')
+    check('unless it is told to do without B2', code == 0 and 'TRAINER -u train_rl.py' in lines, lines)
     code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, RL_B2='1')
     check('with RL_B2=1 it goes on', code == 0 and 'TRAINER -u train_rl.py' in lines, lines)
     (m / 'b2steps').unlink()
-    (m / 'storage/checkpoints/baseline-mixed-grpo').mkdir(parents=True)
     (m / 'storage/checkpoints/baseline-mixed-grpo/rewards.json').write_text('{"20": 0.7}')
     code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, RL_B2='1')
     check('RL_B2=1 for a run that was started without: refused', code == 2 and 'started without' in lines[-1], lines)
