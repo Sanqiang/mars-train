@@ -181,7 +181,7 @@ with tempfile.TemporaryDirectory() as t:
     check('no key facts to copy: said clearly', code == 4 and 'No key-fact lists' in lines[-1], lines)
     small = machine(t / 'b', 'NVIDIA A100-PCIE-40GB, 40960')
     code, lines, env = run(small, 'run_distill.sh opd', **KEYS)
-    check('refused: another card', code == 3 and 'Free-A100-80G' in lines[0], lines)
+    check('refused: another card', code == 3 and 'a single A100 80GB' in lines[0], lines)
 
 print('RESULT:', 'all passed' if not failures else f'{failures} FAILED')
 sys.exit(1 if failures else 0)
