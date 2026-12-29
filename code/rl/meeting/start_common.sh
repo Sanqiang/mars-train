@@ -3,22 +3,24 @@
 export RL_STORAGE="${RL_STORAGE:-/storage}"  # the disk that survives a stop of the machine
 stamp() { echo "[Start] $(date '+%T') $*"; }
 
-need_a100() {
-  local spec
-  spec=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null) || spec=''
-  if ! [[ "$spec" =~ ^NVIDIA[[:space:]]A100(-SXM4-80GB|[[:space:]]80GB[[:space:]]PCIe),[[:space:]]*([0-9]+)$ ]] || (( BASH_REMATCH[2] < 80000 )); then
-    echo 'Stopped. This run requires a single A100 80GB (on Paperspace: Free-A100-80G).' >&2
+# The card: an A100 with 80 GB or an RTX PRO 6000 (Blackwell, 96 GB). A run uses one: the first, or the one CUDA_VISIBLE_DEVICES names, as in
+#   CUDA_VISIBLE_DEVICES=1 bash run_rl.sh gspo
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+card() { nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu="$1" --format=csv,noheader,nounits 2>/dev/null || true; }
+
+need_card() {
+  local spec used
+  spec=$(card name,memory.total)
+  if ! [[ "$spec" != *$'\n'* && "$spec" =~ ^NVIDIA\ (A100|RTX\ PRO\ 6000).*,\ *([0-9]+)$ ]] || (( BASH_REMATCH[2] < 80000 )); then
+    echo "Stopped. This needs one A100 with 80 GB or one RTX PRO 6000 (on Paperspace: Free-A100-80G). Found: ${spec:-no card}" >&2
     exit 3
   fi
-  local used
-  used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null) || used=''
+  used=$(card memory.used)
   if [[ "$used" =~ ^[0-9]+$ ]] && (( used > 1000 )); then
     echo "Stopped. Another program holds $used MiB of the GPU: a training, or a notebook that is still open (Kernel > Shut Down Kernel)." >&2
     exit 3
   fi
 }
-
-on_vast() { [[ -f /.launch || -n "${VAST_CONTAINERLABEL:-}" ]]; }  # a machine rented at vast.ai, where traffic costs money
 
 # The keys come first, because everything after them takes some minutes: from the environment, from where the finished runs took them, or typed in
 # without being shown. They stay in this shell until hand_over_keys gives them to the trainer.
@@ -62,7 +64,7 @@ python_environment() {
     uv pip install -r mixed_requirements.txt
   fi
   if ! python -c 'import torch,causal_conv1d' 2>/dev/null; then
-    MAX_JOBS=3 TORCH_CUDA_ARCH_LIST=8.0 python -m pip install --no-build-isolation --no-deps causal-conv1d==1.7.0
+    MAX_JOBS=3 TORCH_CUDA_ARCH_LIST='8.0;12.0' python -m pip install --no-build-isolation --no-deps causal-conv1d==1.7.0
   fi
 }
 

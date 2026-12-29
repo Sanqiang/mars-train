@@ -573,8 +573,7 @@ def open_wandb(root, store, state, rule, steps, info, cohorts):
 
 
 def main():
-    if torch.cuda.device_count() != 1 or 'A100' not in torch.cuda.get_device_name(0) or torch.cuda.get_device_properties(0).total_memory < 77 * 1024 ** 3:
-        raise SystemExit('This run requires a single A100 80GB (on Paperspace: Free-A100-80G).')
+    base.one_card()
     if not RANKS:
         base.luna_key()
     import fcntl

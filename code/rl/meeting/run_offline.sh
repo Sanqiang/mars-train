@@ -84,7 +84,7 @@ method="$1"
 run="baseline-mixed-${method//_/-}${RL_RUN_SUFFIX:-}"
 source ./start_common.sh
 unset RL_SETTINGS  # settings of an online method: the validation process, a part of train_rl.py, would refuse them
-need_a100
+need_card
 if [[ $# == 1 ]]; then
   [[ "$method" == reward_model ]] || judge_key
   wandb_key

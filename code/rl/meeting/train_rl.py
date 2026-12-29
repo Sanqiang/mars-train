@@ -165,6 +165,13 @@ def settings_of(thing):
     return {k: v for k in dir(thing) if k[0] != '_' and isinstance(v := getattr(thing, k), (int, float, str, tuple, list, type(None)))}
 
 
+def one_card():
+    """The cards this was written for: an A100 with 80 GB, or an RTX PRO 6000 (Blackwell, 96 GB). Exactly one is visible: start_common.sh sees to that."""
+    name = torch.cuda.get_device_name(0) if torch.cuda.device_count() == 1 else f'{torch.cuda.device_count()} cards'
+    if not ('A100' in name or 'RTX PRO 6000' in name) or torch.cuda.get_device_properties(0).total_memory < 77 * 1024**3:
+        raise SystemExit(f'This run needs one A100 with 80 GB or one RTX PRO 6000. Found: {name}')
+
+
 def start_mark(folder=STUDENT_MODEL_PATH):
     """A piece of the largest weight file of a model, here of the one that the run starts from and is compared with: the same wherever its folder lies."""
     import hashlib
@@ -1116,9 +1123,7 @@ def main():
     global ALGO_RULE
     if any(os.getenv(k, '').strip() == '133ebf95' for k in ('MIXED_WANDB_RUN_ID','WANDB_RUN_ID')):
         raise SystemExit('Retired run ID cannot be used with the new split')
-    if (torch.cuda.device_count()!=1 or 'A100' not in torch.cuda.get_device_name(0)
-            or torch.cuda.get_device_properties(0).total_memory < 77 * 1024**3):
-        raise SystemExit('This run requires a single A100 80GB (on Paperspace: Free-A100-80G).')
+    one_card()
     os.environ['TEACHER_MODEL'] = TEACHER_MODEL
     luna_key()
     from mixed_b2 import connect
@@ -1127,6 +1132,11 @@ def main():
     meetings_info={}
     # A start is not lost to a few minutes without B2: it waits, as a checkpoint upload does.
     store = LocalStore(SAVE_DIR, STORAGE / 'archive') if os.getenv('MIXED_LOCAL_ONLY')=='1' else until_online(connect)
+    if not isinstance(store, LocalStore):  # a key that may only read would end the run at its first checkpoint, after the judge has been paid
+        try:
+            until_online(store.put, f'starts/{RUN_TAG}/{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}', b'start')
+        except Exception as exc:
+            raise SystemExit(f'Nothing can be written to B2 with this key: it needs "Read and Write" ({exc})') from None
     root=Path(SAVE_DIR);root.mkdir(parents=True,exist_ok=True)
     if store:
         import fcntl
@@ -1717,7 +1727,7 @@ def main():
             if global_step>last_saved:
                 writer.submit(policy,tokenizer,optimizer,last_epoch,last_sample,global_step,wb_run_id,last_saved)
             writer.wait()
-            print('B2 run finished at step',global_step)
+            print('Run finished at step', global_step, '| the checkpoints are', f'only on this disk: {SAVE_DIR}' if isinstance(store, LocalStore) else 'in B2')
             return
         writer.wait()
         final_dir = os.path.join(SAVE_DIR, "final")

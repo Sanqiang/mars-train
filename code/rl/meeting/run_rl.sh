@@ -25,7 +25,7 @@ fi
 export RL_ALGO="$1"
 run="baseline-mixed-${RL_ALGO//_/-}${RL_RUN_SUFFIX:-}"
 source ./start_common.sh
-need_a100
+need_card
 if [[ "$RL_ALGO" == rlhf && -z "${RL_REWARD_MODEL:-}" && ! -f "$RL_STORAGE/checkpoints/baseline-mixed-reward-model/rewards.json" ]]; then
   echo 'rlhf learns from the scores of a reward model. Train it first: bash run_offline.sh reward_model' >&2
   exit 4
@@ -36,18 +36,26 @@ if [[ $# == 1 ]]; then
 fi
 key_facts "$run"
 python_environment
-# B2 keeps a second copy of the checkpoints. Without its four settings the run stays on this machine's disk, and a run that was started like that
-# goes on like that: the scores of its checkpoints are only there. vast.ai bills the traffic, 11 GB for every copy: there it is made only with RL_B2=1,
-# and then every 20 steps instead of 5.
-if [[ -z "${B2_BUCKET:-}" || -z "${B2_ENDPOINT:-}" || -z "${B2_KEY_ID:-}" || -z "${B2_APPLICATION_KEY:-}" || -f "$RL_STORAGE/checkpoints/$run/rewards.json" ]]; then
-  export MIXED_LOCAL_ONLY=1
-  echo "[B2] not used: checkpoints only in $RL_STORAGE"
-elif on_vast && [[ "${RL_B2:-}" != 1 ]]; then
-  export MIXED_LOCAL_ONLY=1
-  echo "[B2] not used: checkpoints only in $RL_STORAGE. vast.ai bills the traffic. RL_B2=1 copies them all the same, about 240 GB for 420 steps;" \
-       'a run that was started with it goes on only with it.'
-elif on_vast; then
+# With RL_B2=1 and the four settings, B2 keeps a second copy of the checkpoints. Only when it is asked for: a copy has 11 GB, and rented machines bill the
+# traffic (vast.ai) or send slowly. A run stays with what it was started with. With the copy a checkpoint is written every 20 steps, else every 5.
+b2_settings() { [[ -n "${B2_BUCKET:-}" && -n "${B2_ENDPOINT:-}" && -n "${B2_KEY_ID:-}" && -n "${B2_APPLICATION_KEY:-}" ]]; }
+here="$RL_STORAGE/checkpoints/$run"
+if [[ "${RL_B2:-}" == 1 ]]; then
+  if ! b2_settings; then
+    echo 'Stopped. RL_B2=1 needs B2_BUCKET, B2_ENDPOINT, B2_KEY_ID and B2_APPLICATION_KEY.' >&2
+    exit 2
+  elif [[ -f "$here/rewards.json" ]]; then
+    echo "Stopped. $run was started without a copy in B2 and cannot get one now. Leave RL_B2=1 out, or start anew under another name (RL_RUN_SUFFIX=-b2)." >&2
+    exit 2
+  fi
   export RL_SAVE_EVERY="${RL_SAVE_EVERY:-20}"
+else
+  if b2_settings && [[ ! -d "$here" ]] && [[ -n "$(python -c 'import mixed_b2; print(*mixed_b2.connect().steps())' 2>/dev/null)" ]]; then
+    echo "Stopped. B2 holds checkpoints of $run. RL_B2=1 goes on from them; RL_RUN_SUFFIX=-2 starts another run." >&2
+    exit 2
+  fi
+  export MIXED_LOCAL_ONLY=1
+  echo "[B2] no copy: the checkpoints are only in $RL_STORAGE (RL_B2=1 makes one)"
 fi
 student_model
 settings_for_the_trainer

@@ -117,7 +117,7 @@ if [[ -n "${OPD_CONTEXT:-}" && ! -s "$OPD_CONTEXT" ]]; then
   exit 2
 fi
 source ./start_common.sh
-need_a100
+need_card
 [[ "${2:-}" == --check ]] || judge_key
 [[ $# == 2 ]] || wandb_key
 run="baseline-mixed-$DISTILL_ALGO${RL_RUN_SUFFIX:-}"
