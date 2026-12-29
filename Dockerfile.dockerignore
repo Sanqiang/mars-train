@@ -1,0 +1,7 @@
+# 只有列在这里的东西会进镜像（作用和 .dockerignore 一样；GitHub 的上传页面不收点开头的文件，所以用这个名字）
+*
+!env
+!image
+!code
+**/__pycache__
+**/.DS_Store
