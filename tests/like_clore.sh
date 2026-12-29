@@ -15,6 +15,7 @@ wait_for_jupyter() {
   for _ in $(seq 90); do [[ "$(jupyter '?token=made-up-token')" == 200 ]] && break; sleep 1; done
   [[ "$(jupyter '?token=made-up-token') $(jupyter '')" == '200 403' ]] || fail "Jupyter 进不去，或者没有口令也能进（$1）"
 }
+host_key() { ssh-keyscan -t ed25519 "$address" 2> /dev/null | awk '$2 == "ssh-ed25519" {print $3}'; }  # 从外面看，和用户的电脑看到的一样
 enter() { ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 "$@"; }
 [[ "$(docker run --rm --entrypoint ls "$image" /etc/ssh)" != *ssh_host* ]] || fail '镜像里带着 SSH 的主机密钥：它是公开的，谁都能拿到'
 
@@ -31,17 +32,17 @@ answer=$(curl -s -i -N -m 5 -H 'Host: x1.clorecloud.net' -H 'Origin: https://x1.
   -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://$address:8888/terminals/websocket/$terminal?token=made-up-token" 2> /dev/null | head -1 | tr -d '\r') || true
 [[ "$answer" == *' 101 '* ]] || fail "从 https 网址打不开终端：$answer"
 echo '通过  经过它的 https 网址，终端也能用'
-first=$(docker exec $name cat /etc/ssh/ssh_host_ed25519_key.pub)
+first=$(host_key); [[ "$first" == AAAA* ]] || fail "看不到主机密钥：$first"
 docker restart $name > /dev/null; find_it; wait_for_jupyter '重新启动以后'
 enter -i "$work/key" "root@$address" true || fail '重新启动以后 SSH 进不去'
-[[ "$(docker exec $name cat /etc/ssh/ssh_host_ed25519_key.pub)" == "$first" ]] || fail '重新启动以后主机密钥变了'
+again=$(host_key); [[ "$again" == "$first" ]] || fail "重新启动以后主机密钥变了：$again"
 echo '通过  重新启动以后都还能进'
 
 start -e SSH_PASSWORD=made-up-password --stop-timeout 0 "$image"
 find_it; printf '#!/bin/sh\necho made-up-password\n' > "$work/answer"; chmod +x "$work/answer"
 for _ in $(seq 30); do said=$(SSH_ASKPASS="$work/answer" SSH_ASKPASS_REQUIRE=force enter -o PubkeyAuthentication=no "root@$address" hostname 2>&1) && break; sleep 1; done
 [[ "$said" == O-123 ]] || { echo "$said"; fail 'SSH 用口令进不去'; }
-[[ "$(docker exec $name cat /etc/ssh/ssh_host_ed25519_key.pub)" != "$first" ]] || fail '两台机器的主机密钥一样'
+other=$(host_key); [[ "$other" == AAAA* && "$other" != "$first" ]] || fail "两台机器的主机密钥一样，或者看不到：$other"
 [[ "$(jupyter '')" == 000 ]] || fail '没给 Jupyter 的口令，它却开着'
 echo '通过  只给 SSH 口令：能进，主机密钥每台不同，Jupyter 不开'
 
@@ -50,6 +51,6 @@ printf '#!/bin/sh\napt-get update -q && apt-get install -yq openssh-server && mk
 chmod 755 "$work" "$work/entry"
 start -e JUPYTER_TOKEN=made-up-token --mount "type=bind,src=$work/entry,dst=/etc/order_entrypoint.sh,readonly" --entrypoint /etc/order_entrypoint.sh --stop-timeout 0 "$image"
 find_it; wait_for_jupyter '自动装 SSH'
-sleep 8; [[ "$(docker exec $name pgrep -fc 'jupyter-lab|jupyter lab')" == 1 ]] || { docker exec $name ps aux; fail 'JupyterLab 开了不止一个'; }
+sleep 8; [[ "$(docker top $name | grep -c 'bin/jupyter-lab')" == 1 ]] || { docker top $name; fail 'JupyterLab 开了不止一个'; }
 echo '通过  打开“自动装 SSH”时，JupyterLab 也会开'
 docker rm -f $name > /dev/null
