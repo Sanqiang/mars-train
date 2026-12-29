@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# 让容器里的路径和 Paperspace 上一样，训练脚本不用改就能跑。容器启动时、每次打开新终端时都会自动运行。
+# 可以反复运行：已经有的文件一个都不动。
+#   /tmp/mixed-grpo、/tmp/judge-sft   两套装好的 Python 环境（指向镜像里的 /opt/venvs），启动脚本看到就不再安装
+#   /notebooks/judge_data、rl 等       训练代码，没有才从镜像里复制
+# 参数 -q：只在有事时出声。
+set -uo pipefail
+quiet=${1:-}
+say() { [[ "$quiet" == -q ]] || echo "$*"; }
+CODE=${TRAIN_CODE:-/opt/code} VENVS=${TRAIN_VENVS:-/opt/venvs} NOTEBOOKS=${TRAIN_NOTEBOOKS:-/notebooks} STORAGE=${TRAIN_STORAGE:-/storage} TMP=${TRAIN_TMP:-/tmp}
+
+mkdir -p "$NOTEBOOKS" "$STORAGE" "$TMP" 2>/dev/null
+exec 9> "$TMP/.train-prepare.lock" && flock 9  # 两个终端同时打开时，一个一个来
+
+for pair in mixed-grpo:grpo judge-sft:judge-sft; do
+  link=$TMP/${pair%%:*} env=$VENVS/${pair##*:}
+  [[ -e "$link" ]] || ln -sfn "$env" "$link"
+done
+
+for path in "$CODE"/*; do
+  name=${path##*/} there=$NOTEBOOKS/${path##*/}
+  if [[ ! -e "$there" ]]; then
+    # 先复制成临时名字，完整了再改名：中途断掉不会留下半份
+    rm -rf "$there.part"
+    if cp -a "$path" "$there.part" && mv "$there.part" "$there"; then echo "已放好代码：$there"; else echo "没能复制到 $there" >&2; fi
+  elif ! diff -rq -x __pycache__ -x '*.log' "$path" "$there" > /dev/null 2>&1; then
+    say "$there 和镜像里的不完全一样，没有动它（镜像里的那份在 $path）"
+  fi
+done
+exit 0

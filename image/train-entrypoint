@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# 容器启动时运行：先放好路径和代码，再运行你给的命令。没给命令：有终端就打开终端，没有就一直开着等你连进来。
+train-prepare
+if (( $# )); then exec "$@"; fi
+if [[ -t 0 ]]; then exec bash; fi
+echo '容器已经准备好，会一直开着。用 docker exec -it <容器名> bash 或云平台的网页终端进来，先运行 train-check。'
+exec sleep infinity

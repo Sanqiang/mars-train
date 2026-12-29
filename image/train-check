@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# 检查这台机器能不能训练：包的版本、能不能加载、编译器、显卡、数据和断点、密钥在不在。不联网、不花钱、不显示密钥。
+#   train-check          全部
+#   train-check --env    只查镜像本身（打包时用：那台机器没有显卡也没有数据）
+set -uo pipefail
+bad=0
+for env in grpo judge-sft; do
+  echo "== 环境 $env"
+  "/opt/venvs/$env/bin/python" /opt/image/check_env.py "$env" || bad=1
+done
+[[ "${1:-}" == --env ]] && exit $bad
+
+echo '== 显卡'
+gpu=$(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader 2>/dev/null) || gpu=
+echo "${gpu:-没有找到显卡。docker run 要加 --gpus 1}" | sed 's/^/  /'
+[[ "$gpu" == *A100*80GB* ]] || echo '  训练脚本只认 A100 80GB，在别的显卡上会拒绝启动。'
+(( $(wc -l <<< "$gpu") < 2 )) || echo '  看得到不止一块显卡，训练脚本会出错。docker run 时用 --gpus device=0 只给一块。'
+
+echo '== 硬盘'
+for path in /tmp /storage /notebooks; do echo "  $path 剩 $(df -h --output=avail "$path" | tail -1 | tr -d ' ')"; done
+echo '  裁判 SFT 在 /tmp 里要约 115 GB：原模型 56 GB，每次验证再合并出一份 56 GB。'
+
+echo '== 数据和断点（/storage）'
+have() { if compgen -G "$2" > /dev/null; then echo "  有    $1"; else echo "  没有  $1：$2"; fi; }
+have '裁判 SFT 的数据' '/storage/judge_data/sft_v1/train.jsonl.gz'
+have '裁判 SFT 的分词器' '/storage/judge_data/qwen38_tokenizer/tokenizer.json'
+have "裁判 SFT 的断点$(sed 's/^/（第 /; s/$/ 步）/' /storage/judge_sft/judge-sft-qwen38-27b-v1/last/step.txt 2>/dev/null)" '/storage/judge_sft/judge-sft-qwen38-27b-v1/last/step.txt'
+have 'GRPO 的会议数据' '/storage/datasets/baseline-mixed-v3/train.jsonl'
+have 'GRPO 的关键事实清单' '/storage/keyfacts/baseline-mixed-v2r1/*.jsonl'
+have '离线算法要用的旧摘要' '/storage/rollouts/baseline-mixed-v2r1.jsonl'
+have '算"摘要像不像"的小模型。没有也能训练，只是少两条曲线；下载：/tmp/mixed-grpo/bin/python /notebooks/rl/meeting/mixed_diversity.py --prepare' '/storage/hf_cache/diversity-bge-*/model.safetensors'
+
+echo '== 密钥（只看有没有）'
+key() {  # 名字 用途 备用文件 [文件里要有的那一行]
+  if [[ -n "${!1:-}" ]]; then echo "  有    $1（$2）"
+  elif [[ -r "$3" ]] && grep -qsE "${4:-.}" "$3"; then echo "  有    $1（$2），在 $3"
+  else echo "  没有  $1（$2）"; fi
+}
+key WANDB_API_KEY '画曲线' /notebooks/setup_and_download.sh '^export WANDB_API_KEY=.'
+key OPENAI_API_KEY 'GRPO 的裁判 Luna，按次收费；裁判 SFT 不用' /notebooks/.mixed-private/openai_api_key
+if [[ -n "${B2_BUCKET:-}" && -n "${B2_ENDPOINT:-}" && -n "${B2_KEY_ID:-}" && -n "${B2_APPLICATION_KEY:-}" ]]; then echo '  有    B2 的四项设置（GRPO 断点的云端备份）'
+else echo '  没有  B2 的四项设置 B2_BUCKET、B2_ENDPOINT、B2_KEY_ID、B2_APPLICATION_KEY。可以没有，断点就只存在 /storage'; fi
+exit $bad
