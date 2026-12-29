@@ -22,6 +22,27 @@ ghcr.io/sanqiang/mars-train:latest
 | 会议数据、关键事实清单、训练断点 | `/storage`。Paperspace 上是现成的，换到别的机器要先拷过去 |
 | 模型权重 | 启动脚本自动从 Hugging Face 下载，版本固定：2B 约 5 GB，27B 约 56 GB。Paperspace 关机会清空 `/tmp`，所以每次开机都要重新下载 |
 
+## 在 vast.ai 上用
+
+**1. 建一个模板**（Templates → New），填这几栏：
+
+| 栏目 | 填什么 |
+|---|---|
+| Image Path:Tag | `ghcr.io/sanqiang/mars-train:latest` |
+| Docker Options | `-e JUPYTER_DIR=/` |
+| Launch Mode | Jupyter-python notebook + SSH |
+| On-start Script | 空着 |
+| Disk Space | GRPO 等 2B 的训练 100 GB，裁判 SFT 200 GB。开机以后不能再改 |
+
+**2. 选机器**：1 块 A100，显存 80 GB，SXM4 和 PCIE 都行；CUDA 12.8 或更新，内存 64 GB 以上。会用到密钥和会议数据，所以最好勾上 Secure Cloud：机器是别人的，这一类管得最严。
+
+**3. 进去**：点机器卡片上的 Jupyter 按钮，开一个终端，先运行 `train-check`。代码已经在 `/notebooks` 里。
+
+- **密钥**：填在 vast.ai 账号设置的 Environment Variables 里（`WANDB_API_KEY`、`OPENAI_API_KEY`），以后每台机器的终端里都有。不要写进模板。
+- **notebook**：新建时选“GRPO / RL 训练环境”或“裁判 SFT 训练环境”，就能直接用训练的那套 torch。默认的 Python 3 里没有 torch。
+- **数据**：`/storage` 一开始是空的，会议数据和断点要自己放进去。
+- **花钱**：它不会自动关机。Stop 以后硬盘还在收费；Destroy 才完全停，但里面的东西也没了，先把 `/storage` 里的断点拷走。
+
 ## 在 Paperspace 上用
 
 新建 notebook 时选 Start from Scratch，机器选 Free-A100-80G，设成 Private，再打开 **Advanced options**，在 Container 那一栏填：
@@ -53,6 +74,7 @@ docker exec -it mars bash
 - **三个文件夹**：`/data/storage` 放数据和断点，`/data/notebooks` 放代码和日志，`/data/tmp` 放下载的模型。都在容器外面，删掉容器也不会丢。裁判 SFT 要求 `/data/tmp` 有约 115 GB 空位。
 - **密钥**：自己写一个 `keys.env`，一行一个，例如 `WANDB_API_KEY=……`、`OPENAI_API_KEY=……`。裁判 SFT 不需要 OpenAI 的密钥。这个文件别上传到任何地方。
 - **离开**：输入 `exit`，训练继续跑。`docker stop mars` 才会停下，断点还在。
+- **要 Jupyter**：在第一条命令里加 `-p 8888:8888`，末尾再加 `train-jupyter`。地址和口令用 `docker logs mars` 看。
 - **显卡只给一块**：给两块以上，训练脚本会出错。
 
 ## 进去以后
@@ -84,8 +106,9 @@ docker exec -it mars bash
 - RL 代码的全部单元测试，再用很小的假模型把 `train_rl.py` 从头训练一遍。
 - 裁判 SFT 读数据、分词、排训练计划、算验证分数。
 - JupyterLab 用 Paperspace 的启动命令能打开。
+- 装作 vast.ai 开一次机：Jupyter 和 SSH 都能进，密钥、代码、两套训练环境和 notebook 内核都能用。
 
 **还没试过的：**
 
 - 真正的显卡训练。GitHub 的机器没有显卡，第一次在 A100 上用时，先运行 `train-check`。
-- 在 Paperspace 上打开。上面的填法来自官方文档，做镜像时它的控制台正好打不开。
+- 真的在 vast.ai 和 Paperspace 上开机。上面的填法来自它们的官方文档。

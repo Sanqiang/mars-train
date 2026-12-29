@@ -45,21 +45,26 @@ RUN wheel=/opt/causal_conv1d-1.7.0-cp311-cp311-linux_x86_64.whl; \
     done; \
     rm -rf /opt/uv-cache $wheel
 
-# JupyterLab 单独一套环境，只给 Paperspace 的 notebook 页面用。版本和它现在的镜像 paperspace/gradient-base（2024-02-02）相同。
-RUN uv pip install --python /opt/venvs/jupyter/bin/python --exclude-newer 2024-02-03 \
-      jupyterlab==3.6.5 'notebook<7' ipykernel==6.28.0 ipywidgets==8.1.1 setuptools; \
+# JupyterLab 单独一套环境，不碰训练的两套。
+# vast.ai 用 Jupyter 方式开机时，会用 PATH 里的第一个 pip 装一遍 Jupyter，再从 PATH 里启动它。所以这套环境排在 PATH 最前面，
+# 要装的包也都先装好：那时就没有东西可装，更不会动到训练环境。名单来自 vast.ai 自己的 tools/convert-non-vast-image.sh。
+RUN uv pip install --python /opt/venvs/jupyter/bin/python --exclude-newer 2026-12-28 \
+      pip jupyter jupyterlab notebook tornado bash_kernel ipython ipywidgets widgetsnbextension jupyter_http_over_ws; \
     ln -s /opt/venvs/jupyter/bin/jupyter /opt/venvs/jupyter/bin/jupyter-lab /opt/venvs/jupyter/bin/jupyter-notebook /usr/local/bin/; \
+    sed -i 's/"display_name": "[^"]*"/"display_name": "Python 3（没有 torch）"/' /opt/venvs/jupyter/share/jupyter/kernels/python3/kernel.json; \
     rm -rf /opt/uv-cache
+ENV PATH=/opt/venvs/jupyter/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # 先把 Python 文件编译好：不然每次开新机器，第一次加载都要多等
 RUN for env in grpo judge-sft jupyter; do /opt/venvs/$env/bin/python -m compileall -q -j 0 /opt/venvs/$env/lib/python3.11/site-packages > /dev/null || true; done
 
-COPY image/check_env.py /opt/image/
-COPY --chmod=755 image/train-prepare image/train-entrypoint image/train-check /usr/local/bin/
+COPY image/check_env.py image/new-terminal.sh /opt/image/
+COPY --chmod=755 image/train-prepare image/train-entrypoint image/train-check image/train-jupyter /usr/local/bin/
+COPY image/kernel-grpo.json /opt/venvs/jupyter/share/jupyter/kernels/grpo/kernel.json
+COPY image/kernel-judge-sft.json /opt/venvs/jupyter/share/jupyter/kernels/judge-sft/kernel.json
 COPY code/ /opt/code/
-# 打开终端时也放好路径和代码：有的平台（比如 Paperspace）会跳过下面的 ENTRYPOINT
-RUN train-prepare; rm -f /tmp/.train-prepare.lock; \
-    echo '[ ! -x /usr/local/bin/train-prepare ] || train-prepare -q' >> /etc/bash.bashrc
+# 打开终端时也放好路径和代码：vast.ai 和 Paperspace 会跳过下面的 ENTRYPOINT
+RUN train-prepare; rm -f /tmp/.train-prepare.lock; echo '. /opt/image/new-terminal.sh' >> /etc/bash.bashrc
 
 ARG REVISION=local
 LABEL org.opencontainers.image.title="mars-train" org.opencontainers.image.revision="$REVISION"
