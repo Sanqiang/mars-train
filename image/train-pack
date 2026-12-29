@@ -20,6 +20,8 @@ def runs():
     for file in sorted((STORAGE / 'judge_sft').glob('*/best.json')):  # 裁判 SFT
         best = json.loads(file.read_text())
         found[file.parent.name] = best['step'], best['reward_corr'], file.parent / 'adapters' / f"step_{best['step']:04d}"
+    for folder in sorted((STORAGE / 'models').glob('*-step_*')):  # train-data model <名字> 从 B2 拿回来的
+        found[folder.name] = int(folder.name.rsplit('_', 1)[1]), None, folder
     return found
 
 
@@ -28,13 +30,13 @@ def main(name=None):
     if name is None:
         for run, (step, score, folder) in found.items():
             size = sum(p.stat().st_size for p in folder.rglob('*') if p.is_file() and p.name != 'trainer_state.pt')
-            print(f"{run}：最好的是第 {step} 步，{'没有验证过' if score is None else f'分数 {score:.3f}'}，打包约 {size / 1e9:.1f} GB")
-        print('打包：train-pack <名字>' if found else f'{STORAGE} 里还没有训练好的模型（用 RL_B2=1 训练的，断点在 B2 里）')
+            print(f"{run}：最好的是第 {step} 步，{'分数没有记在这台机器上' if score is None else f'分数 {score:.3f}'}，打包约 {size / 1e9:.1f} GB")
+        print('打包：train-pack <名字>' if found else f'{STORAGE} 里还没有训练好的模型。用 RL_B2=1 训练的，模型在 B2 里，先运行 train-data model <名字>')
         return
     if name not in found:
         sys.exit(f'没有叫 {name} 的训练。有这些：{"、".join(found) or "一个也没有"}')
     step, score, folder = found[name]
-    target = STORAGE / f'{name}-step_{step}.tar'
+    target = STORAGE / f"{name.removesuffix(f'-step_{step}')}-step_{step}.tar"
     part = target.with_suffix('.part')
     with tarfile.open(part, 'w') as tar:
         tar.add(folder, arcname=target.stem, filter=lambda f: None if f.name.endswith(('/trainer_state.pt', '/b2-staged.json')) else f)
