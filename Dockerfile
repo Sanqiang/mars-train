@@ -27,11 +27,11 @@ RUN uv python install 3.11.7; \
 # 两套环境里相同的包装两遍，但硬盘上只存一份（硬链接）：所以两遍必须写在同一层里，装完就删掉安装缓存。
 # 分成几层，是为了拉镜像时能同时下载。
 COPY env/1-nvidia.txt /opt/env/
-RUN for env in grpo judge-sft; do uv pip install --python /opt/venvs/$env/bin/python --no-deps --require-hashes -r /opt/env/1-nvidia.txt; done; rm -rf /opt/uv-cache
+RUN for env in grpo judge-sft; do uv pip install --python /opt/venvs/$env/bin/python --no-deps --require-hashes --only-binary :all: -r /opt/env/1-nvidia.txt; done; rm -rf /opt/uv-cache
 COPY env/2-nvidia.txt /opt/env/
-RUN for env in grpo judge-sft; do uv pip install --python /opt/venvs/$env/bin/python --no-deps --require-hashes -r /opt/env/2-nvidia.txt; done; rm -rf /opt/uv-cache
+RUN for env in grpo judge-sft; do uv pip install --python /opt/venvs/$env/bin/python --no-deps --require-hashes --only-binary :all: -r /opt/env/2-nvidia.txt; done; rm -rf /opt/uv-cache
 COPY env/3-torch.txt /opt/env/
-RUN for env in grpo judge-sft; do uv pip install --python /opt/venvs/$env/bin/python --no-deps --require-hashes -r /opt/env/3-torch.txt; done; rm -rf /opt/uv-cache
+RUN for env in grpo judge-sft; do uv pip install --python /opt/venvs/$env/bin/python --no-deps --require-hashes --only-binary :all: -r /opt/env/3-torch.txt; done; rm -rf /opt/uv-cache
 
 # causal-conv1d 用作者编译好的文件：Paperspace 上 pip 自动下载的也是它
 COPY env/4-common.txt env/5-grpo.txt env/5-judge-sft.txt /opt/env/
@@ -39,7 +39,7 @@ RUN wheel=/opt/causal_conv1d-1.7.0-cp311-cp311-linux_x86_64.whl; \
     curl -fsSL --retry 5 -o $wheel 'https://github.com/Dao-AILab/causal-conv1d/releases/download/v1.7.0/causal_conv1d-1.7.0%2Bcu12torch2.10cxx11abiTRUE-cp311-cp311-linux_x86_64.whl'; \
     echo "b872d04d98c80856fd897660eac7129cc2ab51db9694530ce0cd24e1b57200fe  $wheel" | sha256sum -c -; \
     for env in grpo judge-sft; do \
-      uv pip install --python /opt/venvs/$env/bin/python --no-deps --require-hashes -r /opt/env/4-common.txt -r /opt/env/5-$env.txt; \
+      uv pip install --python /opt/venvs/$env/bin/python --no-deps --require-hashes --only-binary :all: -r /opt/env/4-common.txt -r /opt/env/5-$env.txt; \
       uv pip install --python /opt/venvs/$env/bin/python --no-deps $wheel; \
       uv pip check --python /opt/venvs/$env/bin/python; \
     done; \
