@@ -19,7 +19,7 @@ ghcr.io/sanqiang/mars-train:latest
 | 显卡 | 行不行 |
 |---|---|
 | A100，80 GB（SXM4、PCIE） | 行。裁判 SFT 在上面跑过 281 步 |
-| RTX PRO 6000 Blackwell，96 GB（Workstation、Server、Max-Q） | 应该行：镜像里编译好的显卡程序都带着它的代码，打包时逐个查过。**还没在真卡上跑过** |
+| RTX PRO 6000 Blackwell，96 GB（Workstation、Server、Max-Q） | 应该行：镜像里编译好的显卡程序，打包时逐个查过，都能给它用（有一个要在第一次用时现场编译，会慢一些）。**还没在真卡上跑过** |
 | 别的 | 训练脚本会拒绝启动 |
 
 一次训练用一块卡。机器上有几块时用第一块；想用另一块，在命令前面加 `CUDA_VISIBLE_DEVICES=1`。
@@ -79,12 +79,12 @@ docker exec -it mars bash
 | `train-check` | 查环境、显卡、硬盘、数据、断点、密钥，看还缺什么。有显卡时会真的算一小段。不花钱 |
 | `train-data` | 从你的 B2 把 RL 训练的会议数据和关键事实清单下载到 `/storage`，已经有的不再下载 |
 | `train-data rollouts` | 从你的 W&B 下载 v2r1 的旧摘要和评分（438 MB）。DPO 等用 `run_offline.sh` 的算法才要 |
-| `train-data model` | 从你的 B2 下载 v2r1 最好的模型。想接着它往下训练时才要 |
+| `train-data model` | 从你的 B2 下载 v2r1 最好的模型。想接着它往下训练时才要。后面加别的训练的名字，就下载那个训练的 |
 | `train-pack` | 训练完，把最好的模型打成一个文件，好从租来的机器上拿走 |
 | `bash /notebooks/judge_data/start_sft.sh` | 启动裁判 SFT，有断点就接着跑。加 `--status` 看进度 |
 | `bash /notebooks/rl/meeting/run_rl.sh grpo --check` | 只检查 GRPO 的数据和设置，不花钱 |
 | `RL_MAX_STEPS=10 RL_RUN_SUFFIX=-trial bash /notebooks/rl/meeting/run_rl.sh grpo` | 先试 10 步。裁判 Luna 约 $0.7，租机器的钱另算 |
-| `bash /notebooks/rl/meeting/run_rl.sh grpo` | 完整的 420 步，在 A100 上要 16 到 18 小时。裁判 Luna 约 $30，租机器的钱另算。换成别的算法名字，就训练别的算法 |
+| `bash /notebooks/rl/meeting/run_rl.sh grpo` | 完整的 420 步，在 A100 上要 16 到 18 小时。裁判 Luna 约 $30，租机器的钱另算。`grpo` 的设置就是 v2r1 的，那次已经跑完了；换成别的名字，例如 `gspo`，就训练别的算法 |
 
 `/notebooks` 里已经有的文件，镜像不会去动。所以改过的代码不会丢，但换了新镜像也不会自动更新：想用新镜像里的代码，先把旧文件夹改名，再运行 `train-prepare`。
 
@@ -101,7 +101,7 @@ docker exec -it mars bash
 打包时自动检查，有一项不过就不会发布：
 
 - 每个包的版本和文件指纹，能不能加载，编译器能不能用。
-- 编译好的显卡程序里，A100 和 RTX PRO 6000 的代码都在。
+- 编译好的显卡程序，A100 和 RTX PRO 6000 都能用。
 - 断网时，两种训练的准备脚本都能走完，不用再装任何东西。
 - RL 代码的全部单元测试，再用很小的假模型把 `train_rl.py` 从头训练一遍。
 - 裁判 SFT 读数据、分词、排训练计划、算验证分数。
