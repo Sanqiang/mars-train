@@ -455,7 +455,7 @@ def rehearse(base):
     a = place('straight')
     code, out = start(a, 'grpo', 22, RL_SETTINGS=FOUR)
     steps, checked = rows(a)
-    check('grpo: runs to its end', code == 0 and 'B2 run finished at step 22' in out and sorted(steps) == list(range(1, 23)), out[-1500:])
+    check('grpo: runs to its end', code == 0 and 'Run finished at step 22' in out and sorted(steps) == list(range(1, 23)), out[-1500:])
     first, last = mean([steps[n] for n in (1, 2)]), mean([steps[n] for n in (20, 21, 22)])
     check(f'grpo: the score rises, {first:.2f} -> {last:.2f} when sampling', last > first + 0.4)
     check(f'grpo: and on the validation meetings, {checked[0]["validation/reward"]:.2f} -> {checked[20]["validation/reward"]:.2f}',
@@ -628,7 +628,7 @@ def start_script(a):
     check('run_rl.sh --check: the run, its settings, the data, the disk', seen.returncode == 0 and requests(a) == 0 and all(x in seen.stdout for x in (
         'run baseline-mixed-gspo', '"hi": 1.0025', '"lr": 5e-07', 'train 203 validation 32', 'meetings without key facts 0', 'about 11 GB')), seen.stdout[-1500:])
     seen = run('gspo')
-    check('run_rl.sh: trains, with a copy of the key facts of its own', seen.returncode == 0 and 'B2 run finished at step 2' in seen.stdout
+    check('run_rl.sh: trains, with a copy of the key facts of its own', seen.returncode == 0 and 'Run finished at step 2' in seen.stdout
           and [p.name for p in sorted((a / 'keyfacts').iterdir())] == ['baseline-mixed-gspo', 'baseline-mixed-v2r1'], seen.stdout[-1500:])
     seen = [run(*words).returncode for words in ((), ('ttrl',), ('gspo', '--chek'))]
     check('run_rl.sh: no name, a method that is not there, a slip of the pen', seen == [2, 2, 2], seen)

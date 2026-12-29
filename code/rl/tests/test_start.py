@@ -20,9 +20,10 @@ PYTHON = f'''#!/bin/bash
 case "$*" in
   *'import json, sys'*) exec {sys.executable} "$@" ;;
 ''' + '''  *'import accelerate'*) [[ -f "$PLACE/accelerate" ]]; exit ;;
+  *'connect().steps()'*) cat "$PLACE/b2steps" 2>/dev/null ;;
   *snapshot_download*) echo "LOAD ${*:3}"; mkdir -p "${@: -1}"; echo '{}' > "${@: -1}/config.json" ;;
   -\\ *|-) cat > /dev/null; echo "CHECK teacher=${OPD_TEACHER:-}" ;;
-  *train_*) echo "TRAINER $*"; env | grep -E '^(OPD|RL|HF|USE|DISTILL|GRPO|MIXED|STUDENT|OPENAI|WANDB)' | sort ;;
+  *train_*) echo "TRAINER $*"; env | grep -E '^(OPD|RL|HF|USE|DISTILL|GRPO|MIXED|STUDENT|OPENAI|WANDB|CUDA)' | sort ;;
   *offline_data.py*) echo DATA ;;
 esac
 '''
@@ -34,7 +35,8 @@ def machine(place, card='NVIDIA A100-SXM4-80GB, 81920'):
         (place / name).mkdir(parents=True)
     (place / 'storage/models/Qwen3.5-2B/config.json').write_text('{}')
     (place / 'storage/keyfacts/baseline-mixed-v2r1/lists.jsonl').write_text('{}\n')
-    commands = {'bin/nvidia-smi': f'#!/bin/bash\n[[ "$*" == *memory.used* ]] && echo ${{USED:-4}} || echo "{card}"\n', 'tmp/mixed-grpo/bin/python': PYTHON, 'bin/python3': PYTHON,
+    ask = f'#!/bin/bash\nIFS="|" read -ra cards <<< "${{CARDS:-{card}}}"\n[[ "$*" == *memory.used* ]] && echo ${{USED:-4}} || echo "${{cards[$2]:?no such card}}"\n'
+    commands = {'bin/nvidia-smi': ask, 'tmp/mixed-grpo/bin/python': PYTHON, 'bin/python3': PYTHON,
                 'tmp/mixed-grpo/bin/uv': '#!/bin/bash\necho "UV $*"\n[[ "$*" != *accelerate* ]] || touch "$PLACE/accelerate"\n'}
     for name, text in commands.items():
         (place / name).write_text(text)
@@ -42,7 +44,7 @@ def machine(place, card='NVIDIA A100-SXM4-80GB, 81920'):
     (place / 'tmp/mixed-grpo/bin/activate').write_text(f'export PATH={place}/tmp/mixed-grpo/bin:$PATH\n')
     for script in MEETING.glob('*.sh'):
         text = script.read_text(encoding='utf-8')
-        for folder in ('/storage}', '/tmp/mixed', '/notebooks/', '/.launch'):
+        for folder in ('/storage}', '/tmp/mixed', '/notebooks/'):
             text = text.replace(folder, f'{place}{folder}')
         (place / 'meeting' / script.name).write_text(text, encoding='utf-8')
     return place
@@ -50,7 +52,7 @@ def machine(place, card='NVIDIA A100-SXM4-80GB, 81920'):
 
 def run(place, command, **env):
     """Returns the exit code, the lines printed, and the environment of the trainer. Without a terminal nothing can be asked for."""
-    keep = {k: v for k, v in os.environ.items() if not re.match('OPD|RL_|HF|DISTILL|GRPO|MIXED|STUDENT|OPENAI|WANDB|USE_|OFFLINE|B2_|VAST', k)}
+    keep = {k: v for k, v in os.environ.items() if not re.match('OPD|RL_|HF|DISTILL|GRPO|MIXED|STUDENT|OPENAI|WANDB|USE_|OFFLINE|B2_|CUDA', k)}
     done = subprocess.run(['bash', *command.split()], cwd=place / 'meeting', text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, env={**keep, 'PLACE': str(place), 'PATH': f"{place}/bin:{os.environ['PATH']}", **env})
     lines = done.stdout.replace(str(place), '').splitlines()
@@ -166,21 +168,40 @@ with tempfile.TemporaryDirectory() as t:
     code, lines, env = run(m, 'run_rl.sh online_dpo', **KEYS)
     check('online_dpo: starts the online trainer', code == 0 and 'TRAINER -u train_rl.py' in lines and env['RL_ALGO'] == 'online_dpo', lines)
 
-    # ---- the second copy of the checkpoints in B2, and a GPU that is in use
+    # ---- the second copy of the checkpoints in B2: only when it is asked for
     B2 = dict(B2_BUCKET='b', B2_ENDPOINT='e', B2_KEY_ID='i', B2_APPLICATION_KEY='k')
-    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS)
-    check('no B2 settings: checkpoints stay here', code == 0 and env.get('MIXED_LOCAL_ONLY') == '1' and 'RL_SAVE_EVERY' not in env, lines)
-    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2)
-    check('with them: a copy in B2 every 5 steps', code == 0 and 'MIXED_LOCAL_ONLY' not in env and 'RL_SAVE_EVERY' not in env, lines)
-    (m / '.launch').touch()
-    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2)
-    check('at vast.ai, where traffic costs money: no copy, and it says so', code == 0 and env.get('MIXED_LOCAL_ONLY') == '1' and any('RL_B2=1' in x for x in lines), lines)
+    for name, settings in (('no B2 settings', {}), ('with them, but not asked for', B2)):
+        code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **settings)
+        check(f'{name}: the checkpoints stay here', code == 0 and env.get('MIXED_LOCAL_ONLY') == '1' and 'RL_SAVE_EVERY' not in env and any('RL_B2=1' in x for x in lines), lines)
     code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, RL_B2='1')
-    check('unless it is asked for: then every 20 steps', code == 0 and 'MIXED_LOCAL_ONLY' not in env and env.get('RL_SAVE_EVERY') == '20', lines)
-    (m / '.launch').unlink()
-    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, VAST_CONTAINERLABEL='C.1')
-    check('the same machine without the start file', env.get('MIXED_LOCAL_ONLY') == '1', lines)
-    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, USED='24576')
+    check('RL_B2=1: a copy in B2, every 20 steps', code == 0 and 'MIXED_LOCAL_ONLY' not in env and env.get('RL_SAVE_EVERY') == '20', lines)
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **{**B2, 'B2_BUCKET': ''}, RL_B2='1')
+    check('RL_B2=1 without a setting: refused', code == 2 and 'needs B2_BUCKET' in lines[-1], lines)
+    (m / 'b2steps').write_text('20 40\n')
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2)
+    check('B2 holds checkpoints of this run, and nothing is here: it does not begin again unasked', code == 2 and 'RL_B2=1 goes on' in lines[-1], lines)
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, RL_B2='1')
+    check('with RL_B2=1 it goes on', code == 0 and 'TRAINER -u train_rl.py' in lines, lines)
+    (m / 'b2steps').unlink()
+    (m / 'storage/checkpoints/baseline-mixed-grpo').mkdir(parents=True)
+    (m / 'storage/checkpoints/baseline-mixed-grpo/rewards.json').write_text('{"20": 0.7}')
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, RL_B2='1')
+    check('RL_B2=1 for a run that was started without: refused', code == 2 and 'started without' in lines[-1], lines)
+
+    # ---- the cards
+    small, ada, sxm = 'NVIDIA A100-PCIE-40GB, 40960', 'NVIDIA RTX 6000 Ada Generation, 49140', 'NVIDIA A100-SXM4-80GB, 81920'
+    pro = [f'NVIDIA RTX PRO 6000 Blackwell {x} Edition, 97887' for x in ('Workstation', 'Server', 'Max-Q Workstation')]
+    for card in (sxm, 'NVIDIA A100 80GB PCIe, 81920', *pro):
+        code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=card)
+        check(f'accepted: {card}', code == 0 and env.get('CUDA_VISIBLE_DEVICES') == '0', lines)
+    for card in (small, ada, 'NVIDIA H200, 143771', 'NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 1g.24gb, 24192'):
+        code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=card)
+        check(f'refused: {card}', code == 3 and card in lines[0], lines)
+    code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=f'{pro[0]}|{pro[0]}')
+    check('two cards: the first is used', code == 0 and env.get('CUDA_VISIBLE_DEVICES') == '0', lines)
+    code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=f'{small}|{pro[0]}', CUDA_VISIBLE_DEVICES='1')
+    check('or the one that is named', code == 0 and env.get('CUDA_VISIBLE_DEVICES') == '1' and env.get('CUDA_DEVICE_ORDER') == 'PCI_BUS_ID', lines)
+    code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, USED='24576')
     check('refused: another program holds the GPU', code == 3 and '24576 MiB' in lines[0], lines)
 
     for command in ('run_distill.sh', 'run_distill.sh ppo', 'run_distill.sh opd --scores', 'run_distill.sh opd --score more',
@@ -198,7 +219,7 @@ with tempfile.TemporaryDirectory() as t:
     check('no key facts to copy: said clearly', code == 4 and 'No key-fact lists' in lines[-1], lines)
     small = machine(t / 'b', 'NVIDIA A100-PCIE-40GB, 40960')
     code, lines, env = run(small, 'run_distill.sh opd', **KEYS)
-    check('refused: another card', code == 3 and 'a single A100 80GB' in lines[0], lines)
+    check('refused by the others too: another card', code == 3 and 'one A100 with 80 GB' in lines[0], lines)
 
 print('RESULT:', 'all passed' if not failures else f'{failures} FAILED')
 sys.exit(1 if failures else 0)
