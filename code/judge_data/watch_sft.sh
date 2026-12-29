@@ -8,8 +8,10 @@ LOG=sft.log OUT=${WATCH_OUT:-/storage/judge_sft/judge-sft-qwen38-27b-v1} TRIES=$
 result() { echo "RESULT: $*"; exit 0; }
 driver() { pgrep -f "${WATCH_DRIVER:-^bash run_sft\\.sh\$}" | head -1; }
 
-on=$(( $(ps -o etimes= -p 1) / 60 ))
-echo "$(date -u '+%F %H:%M') UTC, machine on for $on min, SHUTDOWN_IN $((360 - on)) min"
+age=$(ps -o etimes= -p 1) on=$((age / 60))  # since the machine was started
+(( $(stat -c %Y "$TRIES" 2>/dev/null || echo 0) >= $(date +%s) - age )) || rm -f "$TRIES"  # counted before that (Paperspace empties /tmp, vast.ai does not)
+[[ -f /.launch ]] && left='no time limit' || left="SHUTDOWN_IN $((360 - on)) min"  # /.launch: a machine at vast.ai
+echo "$(date -u '+%F %H:%M') UTC, machine on for $on min, $left"
 gpu=$(nvidia-smi --query-gpu=name,utilization.gpu,memory.used --format=csv,noheader 2>&1)
 echo "$gpu"
 [[ "$gpu" == *A100*80GB* ]] || result "WRONG_MACHINE $gpu"
