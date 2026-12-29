@@ -102,8 +102,10 @@ def read(run, train, validation, table, facts, seen):
     facts of each meeting, filled in by v2r1, which is therefore read first. seen: all texts that are used already, also those of the other runs."""
     pools, checked, wrong = defaultdict(list), 0, 0
     path = STORAGE / 'rollouts' / f'{RUNS[run]}.jsonl'
-    if run != 'v2r1' and not path.is_file():  # the older runs are welcome, but nothing depends on them
-        table['the file is not there', run] += 1
+    if not path.is_file():
+        if run == 'v2r1':
+            raise SystemExit(f'No old summaries: {path}. In the Docker image, "train-data rollouts" brings them.')
+        table['the file is not there', run] += 1  # the older runs are welcome, but nothing depends on them
         return pools
     for line in open(path, 'rb'):
         try:

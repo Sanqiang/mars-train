@@ -211,8 +211,10 @@ MIN_USABLE_SHARE = MIN_COMPARABLE_SHARE = 0.5
 MAX_STEPS = int(os.getenv('RL_MAX_STEPS', '420'))  # the run ends here; a multiple of VALIDATE_EVERY_STEPS, so the last step is validated
 NUM_EPOCHS = 2 + MAX_STEPS // (TRAIN_COUNT // PROMPTS_PER_BATCH)  # passes over the data at most, so that a run without a single update ends. 420 steps: 4,
 #                                                                   though 2 are 412 steps; the rest is for methods that leave batches out
-SAVE_EVERY_STEPS = 5  # must divide VALIDATE_EVERY_STEPS
+SAVE_EVERY_STEPS = int(os.getenv('RL_SAVE_EVERY', '5'))
 VALIDATE_EVERY_STEPS = 20
+if SAVE_EVERY_STEPS < 1 or VALIDATE_EVERY_STEPS % SAVE_EVERY_STEPS:
+    raise SystemExit(f'RL_SAVE_EVERY must divide {VALIDATE_EVERY_STEPS}')
 SEED = 42
 
 # The student's prompt lives next to the reward, so that the restart check covers it. The request states the

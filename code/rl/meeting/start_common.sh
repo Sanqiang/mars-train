@@ -10,7 +10,15 @@ need_a100() {
     echo 'Stopped. This run requires a single A100 80GB (on Paperspace: Free-A100-80G).' >&2
     exit 3
   fi
+  local used
+  used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null) || used=''
+  if [[ "$used" =~ ^[0-9]+$ ]] && (( used > 1000 )); then
+    echo "Stopped. Another program holds $used MiB of the GPU: a training, or a notebook that is still open (Kernel > Shut Down Kernel)." >&2
+    exit 3
+  fi
 }
+
+on_vast() { [[ -f /.launch || -n "${VAST_CONTAINERLABEL:-}" ]]; }  # a machine rented at vast.ai, where traffic costs money
 
 # The keys come first, because everything after them takes some minutes: from the environment, from where the finished runs took them, or typed in
 # without being shown. They stay in this shell until hand_over_keys gives them to the trainer.
@@ -93,7 +101,7 @@ key_facts() {
   [[ -d "$shared" ]] || shared="$RL_STORAGE/keyfacts"
   if ! compgen -G "$shared/*.jsonl" > /dev/null; then
     echo "Stopped. No key-fact lists in $shared. Recall is measured against them, and every method against those of v2r1." \
-      'In the Docker image train-data brings them back from B2.' >&2
+      'In the Docker image, train-data brings them back from B2.' >&2
     exit 4
   fi
   mkdir -p "$MIXED_KEYFACTS_DIR.part"

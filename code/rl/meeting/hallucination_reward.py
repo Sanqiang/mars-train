@@ -387,7 +387,8 @@ class LunaFlexScorer:
         except Exception as e:
             status = getattr(e, 'status_code', None)
             if status in (401, 403, 404) or getattr(e, 'code', None) == 'insufficient_quota':
-                raise RuntimeError(f'Luna Flex request rejected ({status}). Check API access and settings.') from None
+                raise RuntimeError(f'Luna Flex request rejected ({status}). Check API access and settings.'
+                                   + (' A 403 also comes when the machine stands in a country that OpenAI does not serve.' if status == 403 else '')) from None
             if status in (400, 422):
                 print(f'[Luna] HTTP {status} code={getattr(e, "code", None)}: candidate left unscored', flush=True)
                 return RewardResult(0.0, 0.0, 0, 0, 0, [], False, '', permanent=True)

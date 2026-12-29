@@ -11,7 +11,7 @@
 #                                            and for dapo, clip_cov, kl_cov, high_entropy and prime a "min_std" of about 0.02: they leave out a meeting whose
 #                                            scores differ by less than 0.05, the judge's noise, and those of a reward model seldom differ by more
 # RL_SETTINGS changes what METHOD_DEFAULTS in train_rl.py says about a method. The others: RL_LR (1e-6 for one update per batch, less for more of them),
-# RL_TARGET_KL (0.005), RL_MAX_STEPS (420).
+# RL_TARGET_KL (0.005), RL_MAX_STEPS (420), RL_SAVE_EVERY (a checkpoint every 5 steps; must divide 20).
 # Same data, reward, judge, sampling and length budget as baseline-mixed-v2r1; what differs is the update (rl_update.py, rl_extra.py, ../rl_algos).
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -37,10 +37,17 @@ fi
 key_facts "$run"
 python_environment
 # B2 keeps a second copy of the checkpoints. Without its four settings the run stays on this machine's disk, and a run that was started like that
-# goes on like that: the scores of its checkpoints are only there.
+# goes on like that: the scores of its checkpoints are only there. vast.ai bills the traffic, 11 GB for every copy: there it is made only with RL_B2=1,
+# and then every 20 steps instead of 5.
 if [[ -z "${B2_BUCKET:-}" || -z "${B2_ENDPOINT:-}" || -z "${B2_KEY_ID:-}" || -z "${B2_APPLICATION_KEY:-}" || -f "$RL_STORAGE/checkpoints/$run/rewards.json" ]]; then
   export MIXED_LOCAL_ONLY=1
   echo "[B2] not used: checkpoints only in $RL_STORAGE"
+elif on_vast && [[ "${RL_B2:-}" != 1 ]]; then
+  export MIXED_LOCAL_ONLY=1
+  echo "[B2] not used: checkpoints only in $RL_STORAGE. vast.ai bills the traffic. RL_B2=1 copies them all the same, about 240 GB for 420 steps;" \
+       'a run that was started with it goes on only with it.'
+elif on_vast; then
+  export RL_SAVE_EVERY="${RL_SAVE_EVERY:-20}"
 fi
 student_model
 settings_for_the_trainer
