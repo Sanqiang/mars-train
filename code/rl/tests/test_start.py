@@ -34,7 +34,7 @@ def machine(place, card='NVIDIA A100-SXM4-80GB, 81920'):
         (place / name).mkdir(parents=True)
     (place / 'storage/models/Qwen3.5-2B/config.json').write_text('{}')
     (place / 'storage/keyfacts/baseline-mixed-v2r1/lists.jsonl').write_text('{}\n')
-    commands = {'bin/nvidia-smi': f'#!/bin/bash\necho "{card}"\n', 'tmp/mixed-grpo/bin/python': PYTHON, 'bin/python3': PYTHON,
+    commands = {'bin/nvidia-smi': f'#!/bin/bash\n[[ "$*" == *memory.used* ]] && echo ${{USED:-4}} || echo "{card}"\n', 'tmp/mixed-grpo/bin/python': PYTHON, 'bin/python3': PYTHON,
                 'tmp/mixed-grpo/bin/uv': '#!/bin/bash\necho "UV $*"\n[[ "$*" != *accelerate* ]] || touch "$PLACE/accelerate"\n'}
     for name, text in commands.items():
         (place / name).write_text(text)
@@ -42,7 +42,7 @@ def machine(place, card='NVIDIA A100-SXM4-80GB, 81920'):
     (place / 'tmp/mixed-grpo/bin/activate').write_text(f'export PATH={place}/tmp/mixed-grpo/bin:$PATH\n')
     for script in MEETING.glob('*.sh'):
         text = script.read_text(encoding='utf-8')
-        for folder in ('/storage}', '/tmp/mixed', '/notebooks/'):
+        for folder in ('/storage}', '/tmp/mixed', '/notebooks/', '/.launch'):
             text = text.replace(folder, f'{place}{folder}')
         (place / 'meeting' / script.name).write_text(text, encoding='utf-8')
     return place
@@ -50,7 +50,7 @@ def machine(place, card='NVIDIA A100-SXM4-80GB, 81920'):
 
 def run(place, command, **env):
     """Returns the exit code, the lines printed, and the environment of the trainer. Without a terminal nothing can be asked for."""
-    keep = {k: v for k, v in os.environ.items() if not re.match('OPD|RL_|HF|DISTILL|GRPO|MIXED|STUDENT|OPENAI|WANDB|USE_|OFFLINE', k)}
+    keep = {k: v for k, v in os.environ.items() if not re.match('OPD|RL_|HF|DISTILL|GRPO|MIXED|STUDENT|OPENAI|WANDB|USE_|OFFLINE|B2_|VAST', k)}
     done = subprocess.run(['bash', *command.split()], cwd=place / 'meeting', text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, env={**keep, 'PLACE': str(place), 'PATH': f"{place}/bin:{os.environ['PATH']}", **env})
     lines = done.stdout.replace(str(place), '').splitlines()
@@ -165,6 +165,23 @@ with tempfile.TemporaryDirectory() as t:
         check(f'refused: {name}, with the way to it', code == 2 and len(lines) == 2 and hint in lines[1], lines)
     code, lines, env = run(m, 'run_rl.sh online_dpo', **KEYS)
     check('online_dpo: starts the online trainer', code == 0 and 'TRAINER -u train_rl.py' in lines and env['RL_ALGO'] == 'online_dpo', lines)
+
+    # ---- the second copy of the checkpoints in B2, and a GPU that is in use
+    B2 = dict(B2_BUCKET='b', B2_ENDPOINT='e', B2_KEY_ID='i', B2_APPLICATION_KEY='k')
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS)
+    check('no B2 settings: checkpoints stay here', code == 0 and env.get('MIXED_LOCAL_ONLY') == '1' and 'RL_SAVE_EVERY' not in env, lines)
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2)
+    check('with them: a copy in B2 every 5 steps', code == 0 and 'MIXED_LOCAL_ONLY' not in env and 'RL_SAVE_EVERY' not in env, lines)
+    (m / '.launch').touch()
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2)
+    check('at vast.ai, where traffic costs money: no copy, and it says so', code == 0 and env.get('MIXED_LOCAL_ONLY') == '1' and any('RL_B2=1' in x for x in lines), lines)
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, RL_B2='1')
+    check('unless it is asked for: then every 20 steps', code == 0 and 'MIXED_LOCAL_ONLY' not in env and env.get('RL_SAVE_EVERY') == '20', lines)
+    (m / '.launch').unlink()
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, **B2, VAST_CONTAINERLABEL='C.1')
+    check('the same machine without the start file', env.get('MIXED_LOCAL_ONLY') == '1', lines)
+    code, lines, env = run(m, 'run_rl.sh grpo', **KEYS, USED='24576')
+    check('refused: another program holds the GPU', code == 3 and '24576 MiB' in lines[0], lines)
 
     for command in ('run_distill.sh', 'run_distill.sh ppo', 'run_distill.sh opd --scores', 'run_distill.sh opd --score more',
                     'run_offline.sh', 'run_offline.sh gspo', 'run_offline.sh dpo --score', 'run_offline.sh dpop extra'):
