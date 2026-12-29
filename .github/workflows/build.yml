@@ -1,4 +1,4 @@
-# 手动运行：Actions → 打包训练镜像 → Run workflow。不到十分钟。镜像放在 GitHub 自己的镜像仓库 ghcr.io，不需要另外的账号和令牌。
+# 手动运行：Actions → 打包训练镜像 → Run workflow。十几分钟。镜像放在 GitHub 自己的镜像仓库 ghcr.io，不需要另外的账号和令牌。
 name: 打包训练镜像
 on:
   workflow_dispatch:
@@ -44,6 +44,8 @@ jobs:
         run: docker run --rm -v "$PWD/tests:/tests:ro" "$IMAGE:$TAG" bash /tests/judge_check.sh
       - name: 装作 vast.ai 开一次机（SSH 和 Jupyter）
         run: bash tests/like_vast.sh "$IMAGE:$TAG"
+      - name: 照 clore.ai 的做法开几次机
+        run: bash tests/like_clore.sh "$IMAGE:$TAG"
       - name: 放到 ghcr.io
         if: inputs.push
         env:
