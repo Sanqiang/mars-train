@@ -1,0 +1,102 @@
+# What run_rl.sh, run_offline.sh and run_distill.sh have in common. They read this file with "source": the machine, the keys, the Python environment,
+# the student and the key facts.
+export RL_STORAGE="${RL_STORAGE:-/storage}"  # the disk that survives a stop of the machine
+stamp() { echo "[Start] $(date '+%T') $*"; }
+
+need_a100() {
+  local spec
+  spec=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null) || spec=''
+  if ! [[ "$spec" =~ ^NVIDIA[[:space:]]A100(-SXM4-80GB|[[:space:]]80GB[[:space:]]PCIe),[[:space:]]*([0-9]+)$ ]] || (( BASH_REMATCH[2] < 80000 )); then
+    echo 'Stopped. Select Free-A100-80G (Free) in Gradient. This run requires a single A100 80GB.' >&2
+    exit 3
+  fi
+}
+
+# The keys come first, because everything after them takes some minutes: from the environment, from where the finished runs took them, or typed in
+# without being shown. They stay in this shell until hand_over_keys gives them to the trainer.
+judge_key() {
+  if [[ -z "${OPENAI_API_KEY:-}" && -r /notebooks/.mixed-private/openai_api_key ]]; then
+    OPENAI_API_KEY=$(head -n 1 /notebooks/.mixed-private/openai_api_key)
+  fi
+  if [[ -z "${OPENAI_API_KEY:-}" && -t 0 ]]; then
+    read -rs -p 'OpenAI API key for the judge (hidden, this run only): ' OPENAI_API_KEY
+    echo
+  fi
+  [[ -n "${OPENAI_API_KEY:-}" ]] || { echo 'Set OPENAI_API_KEY for the judge.' >&2; exit 2; }
+}
+
+wandb_key() {
+  [[ "${USE_WANDB:-1}" == 1 ]] || return 0
+  if [[ -z "${WANDB_API_KEY:-}" && -r /notebooks/setup_and_download.sh ]]; then
+    eval "$(grep -E '^export WANDB_API_KEY=' /notebooks/setup_and_download.sh)"
+  fi
+  if [[ -z "${WANDB_API_KEY:-}" && -t 0 ]]; then
+    read -rs -p 'W&B API key for the charts (hidden, this run only): ' WANDB_API_KEY
+    echo
+  fi
+  [[ -n "${WANDB_API_KEY:-}" ]] || { echo 'Set WANDB_API_KEY, or USE_WANDB=0 for a run without charts.' >&2; exit 2; }
+}
+
+hand_over_keys() {
+  [[ -z "${OPENAI_API_KEY:-}" ]] || export OPENAI_API_KEY
+  [[ -z "${WANDB_API_KEY:-}" ]] || export WANDB_API_KEY
+}
+
+python_environment() {
+  stamp 'python environment'
+  local V=/tmp/mixed-grpo
+  if [[ ! -x "$V/bin/uv" ]]; then
+    python3 -m venv "$V"
+    "$V/bin/python" -m pip install -q uv
+  fi
+  source "$V/bin/activate"
+  if ! python -c 'from importlib.metadata import version; assert all(version(p)==v for p,v in [s.strip().split("==") for s in open("mixed_requirements.txt") if s.strip()])' 2>/dev/null; then
+    uv pip install -r mixed_requirements.txt
+  fi
+  if ! python -c 'import torch,causal_conv1d' 2>/dev/null; then
+    MAX_JOBS=3 TORCH_CUDA_ARCH_LIST=8.0 python -m pip install --no-build-isolation --no-deps causal-conv1d==1.7.0
+  fi
+}
+
+# local_model <name on Hugging Face> [<fixed version>]: puts the folder of the model into LOCAL_MODEL. It is taken from the storage if it is there, else it
+# is loaded into /tmp, which every stop of the machine empties. What is complete already is not loaded again.
+local_model() {
+  local name="${1#*/}"
+  LOCAL_MODEL="$RL_STORAGE/models/$name"
+  [[ ! -s "$LOCAL_MODEL/config.json" ]] || return 0
+  LOCAL_MODEL="/tmp/mixed-models/$name"
+  stamp "model $1"
+  python -c 'import sys; from huggingface_hub import snapshot_download as get; get(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])' "$1" "${2:-main}" "$LOCAL_MODEL"
+}
+
+student_model() {
+  if [[ -z "${STUDENT_MODEL_PATH:-}" ]]; then
+    local_model Qwen/Qwen3.5-2B 15852e8c16360a2fea060d615a32b45270f8a8fc
+    STUDENT_MODEL_PATH="$LOCAL_MODEL"
+  fi
+  export STUDENT_MODEL_PATH
+}
+
+# After the last download: nothing is looked up on Hugging Face any more.
+settings_for_the_trainer() {
+  export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 USE_HUB_KERNELS=NO
+  export GRPO_JUDGE_CONCURRENCY="${GRPO_JUDGE_CONCURRENCY:-64}" GRPO_VALIDATION_JUDGE_CONCURRENCY="${GRPO_VALIDATION_JUDGE_CONCURRENCY:-64}"
+  export GRPO_LUNA_TIMEOUT="${GRPO_LUNA_TIMEOUT:-900}" GRPO_REWARD_RECALL="${GRPO_REWARD_RECALL:-0.5}"
+  export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
+}
+
+# key_facts <run>: the key-fact lists of v2r1, copied once, so that every method is scored against the same lists and none changes another run's.
+key_facts() {
+  export MIXED_KEYFACTS_DIR="${MIXED_KEYFACTS_DIR:-$RL_STORAGE/keyfacts/$1}"
+  [[ ! -d "$MIXED_KEYFACTS_DIR" ]] || return 0
+  local shared="$RL_STORAGE/keyfacts/baseline-mixed-v2r1"
+  [[ -d "$shared" ]] || shared="$RL_STORAGE/keyfacts"
+  if ! compgen -G "$shared/*.jsonl" > /dev/null; then
+    echo "Stopped. No key-fact lists in $shared. Recall is measured against them, and every method against those of v2r1." >&2
+    exit 4
+  fi
+  mkdir -p "$MIXED_KEYFACTS_DIR.part"
+  cp "$shared"/*.jsonl "$MIXED_KEYFACTS_DIR.part/"
+  mv "$MIXED_KEYFACTS_DIR.part" "$MIXED_KEYFACTS_DIR"
+  echo "[KeyFacts] copied from $shared"
+}
