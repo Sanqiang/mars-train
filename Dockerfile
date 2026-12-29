@@ -10,10 +10,12 @@ SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ENV LANG=C.UTF-8 SHELL=/bin/bash TERMINFO_DIRS=/etc/terminfo:/lib/terminfo:/usr/share/terminfo
 
 # build-essential：Triton 第一次用显卡时要在机器上编译一小段 C 代码。其余是训练脚本和日常要用的小工具。
+# SSH 服务只放安装包，用到时才装（image/train-ssh）：装在镜像里的话，每台机器的主机密钥都一样，而镜像是公开的。
 RUN export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bc build-essential ca-certificates curl git jq less nano openssh-client procps rsync tini tmux tzdata unzip wget xz-utils zip; \
+    mkdir -p /opt/ssh; apt-get install -y --no-install-recommends --download-only openssh-server; mv /var/cache/apt/archives/*.deb /opt/ssh/; \
     rm -rf /var/lib/apt/lists/*
 
 # Python 3.11.7，和两次训练用的是同一个版本
@@ -59,11 +61,12 @@ ENV PATH=/opt/venvs/jupyter/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 RUN for env in grpo judge-sft jupyter; do /opt/venvs/$env/bin/python -m compileall -q -j 0 /opt/venvs/$env/lib/python3.11/site-packages > /dev/null || true; done
 
 COPY image/check_env.py image/new-terminal.sh /opt/image/
-COPY --chmod=755 image/train-prepare image/train-entrypoint image/train-check image/train-data image/train-jupyter image/train-kernel /usr/local/bin/
+COPY --chmod=755 image/train-prepare image/train-entrypoint image/train-check image/train-data image/train-pack image/train-jupyter image/train-ssh image/train-kernel /usr/local/bin/
+COPY --chmod=755 image/onstart.sh /root/
 COPY image/kernel-grpo.json /opt/venvs/jupyter/share/jupyter/kernels/grpo/kernel.json
 COPY image/kernel-judge-sft.json /opt/venvs/jupyter/share/jupyter/kernels/judge-sft/kernel.json
 COPY code/ /opt/code/
-# 打开终端时也放好路径和代码：vast.ai 和 Paperspace 会跳过下面的 ENTRYPOINT
+# 打开终端时也放好路径和代码：vast.ai 和 Paperspace 会跳过下面的 ENTRYPOINT，clore.ai 不会
 # SSH 登录时，上面 ENV 里的 LANG 不会带过去，tmux 就把中文显示成下划线，所以写进 /etc/environment
 RUN train-prepare; rm -f /tmp/.train-prepare.lock; echo '. /opt/image/new-terminal.sh' >> /etc/bash.bashrc; printf '\nLANG=C.UTF-8\n' >> /etc/environment
 
