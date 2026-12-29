@@ -43,9 +43,10 @@ clore.ai 是出租显卡的市场，机主大多是个人和小机房。它只�
 
 ## 4. 拿走结果，退掉机器
 
-1. `train-pack`：看有哪些训练，再把最好的模型打成一个文件（2B 约 4 GB）。
-2. 在 Jupyter 左边的文件列表里点进 `storage`，右键那个 `.tar` 文件 → Download。
+1. `train-pack`：看有哪些训练。再运行 `train-pack 名字`，把它最好的模型打成一个文件（2B 约 4 GB）。
+2. 在 Jupyter 左边的文件列表里，点上面的文件夹图标回到最上层，点进 `storage`，右键那个 `.tar` 文件 → Download。
 3. 在 My Orders 里取消订单。
 
 - 按分钟收费，不能暂停。取消、到期、余额用完，机器上的东西都会没掉，所以先把模型拿走。
-- 它的[收费说明](https://docs.clore.ai/for-renters/fee-structure)里没有流量费。但很多机器往外传得慢：40 Mbps 传 4 GB 要 14 分钟。
+- 怕机器中途没了，可以把断点存到 B2，做法见 [vast.md 的最后一节](vast.md#怕机器中途没了)。B2 的四项设置要先在那个终端里 `export`。
+- 它的[收费说明](https://docs.clore.ai/for-renters/fee-structure)里没有流量费。但很多机器往外传得慢：40 Mbps 传 4 GB 要 13 分钟。
