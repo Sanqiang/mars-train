@@ -50,9 +50,10 @@ if [[ "${RL_B2:-}" == 1 ]]; then
   fi
   export RL_SAVE_EVERY="${RL_SAVE_EVERY:-20}"
 else
-  if b2_settings && [[ ! -d "$here" ]] && [[ -n "$(python -c 'import mixed_b2; print(*mixed_b2.connect().steps())' 2>/dev/null)" ]]; then
-    echo "Stopped. B2 holds checkpoints of $run. RL_B2=1 goes on from them; RL_RUN_SUFFIX=-2 starts another run." >&2
-    exit 2
+  if b2_settings && [[ ! -f "$here/rewards.json" ]]; then  # it may have been started with a copy, here or on another machine. Looking needs only a key that may read
+    there=$(python -c 'import mixed_b2 as b; b.Store.__init__ = lambda self, c, n: self.__dict__.update(c=c, b=n); print(*b.connect().steps())') ||
+      { echo "Stopped. B2 did not say whether it holds checkpoints of $run. Try again, or put B2_BUCKET= in front of the command to do without B2." >&2; exit 2; }
+    [[ -z "$there" ]] || { echo "Stopped. B2 holds checkpoints of $run. RL_B2=1 goes on from them; RL_RUN_SUFFIX=-2 starts another run." >&2; exit 2; }
   fi
   export MIXED_LOCAL_ONLY=1
   echo "[B2] no copy: the checkpoints are only in $RL_STORAGE (RL_B2=1 makes one)"

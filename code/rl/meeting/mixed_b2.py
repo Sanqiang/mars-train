@@ -266,6 +266,12 @@ class Store:
             if re.fullmatch(r'step_[1-9][0-9]*',p.name) and (p/'trainer_state.pt').is_file():
                 if not p.is_symlink() and (p/'b2-staged.json').is_file():self.upload_step(p)
                 else:raise RuntimeError('Unmanaged local checkpoint: '+str(p))
+        # What a machine that was lost had sent of a checkpoint it did not finish. This machine will write that step again with other bytes,
+        # and put() would refuse them.
+        complete=set(self.steps())
+        for k in list(self.keys('step_')):
+            if int(k[5:k.index('/')]) not in complete:
+                while h:=self.head(k):until_online(self.c.delete_object,Bucket=self.b,Key=_prefix_for(k)+k,VersionId=h['VersionId'])
         self.prune();steps=self.steps()
         if not steps:return None
         latest=steps[-1];tag=f'step_{latest}'
