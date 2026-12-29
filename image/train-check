@@ -25,8 +25,8 @@ have() { if compgen -G "$2" > /dev/null; then echo "  有    $1"; else echo "  �
 have '裁判 SFT 的数据' '/storage/judge_data/sft_v1/train.jsonl.gz'
 have '裁判 SFT 的分词器' '/storage/judge_data/qwen38_tokenizer/tokenizer.json'
 have "裁判 SFT 的断点$(sed 's/^/（第 /; s/$/ 步）/' /storage/judge_sft/judge-sft-qwen38-27b-v1/last/step.txt 2>/dev/null)" '/storage/judge_sft/judge-sft-qwen38-27b-v1/last/step.txt'
-have 'GRPO 的会议数据' '/storage/datasets/baseline-mixed-v3/train.jsonl'
-have 'GRPO 的关键事实清单' '/storage/keyfacts/baseline-mixed-v2r1/*.jsonl'
+have 'GRPO 的会议数据（运行 train-data 从 B2 下载）' '/storage/datasets/baseline-mixed-v3/train.jsonl'
+have 'GRPO 的关键事实清单（运行 train-data 从 B2 下载）' '/storage/keyfacts/baseline-mixed-v2r1/*.jsonl'
 have '离线算法要用的旧摘要' '/storage/rollouts/baseline-mixed-v2r1.jsonl'
 have '算"摘要像不像"的小模型。没有也能训练，只是少两条曲线；下载：/tmp/mixed-grpo/bin/python /notebooks/rl/meeting/mixed_diversity.py --prepare' '/storage/hf_cache/diversity-bge-*/model.safetensors'
 
