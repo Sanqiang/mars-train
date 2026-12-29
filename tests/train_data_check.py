@@ -20,12 +20,13 @@ class Bucket:
     def paginate(self, Bucket, Prefix): return [dict(Contents=[dict(Key=k) for k in sorted(self.files) if k.startswith(Prefix)])]
     def put_object(self, Bucket, Key, Body, Metadata, ContentMD5):
         assert self.open, 'train-data 往 B2 里写了东西'
-        self.files[Key] = (bytes(Body), Metadata)
+        self.files[Key] = (bytes(Body), Metadata, len(self.files))
     def head_object(self, Bucket, Key):
         if Key not in self.files:
             raise ClientError(dict(Error=dict(Code='404')), 'HeadObject')
-        body, meta = self.files[Key]
-        return dict(VersionId='1', ContentLength=len(body), Metadata=meta, ETag=hashlib.md5(body).hexdigest(), LastModified=len(self.files))
+        body, meta, when = self.files[Key]
+        return dict(VersionId='1', ContentLength=len(body), Metadata=meta, ETag=hashlib.md5(body).hexdigest(), LastModified=when)
+    def delete_object(self, Bucket, Key, VersionId): assert self.open, 'train-data 删了 B2 里的东西'; del self.files[Key]
     def get_object(self, Bucket, Key, VersionId=None): self.calls += 1; return dict(Body=io.BytesIO(self.files[Key][0]))
 
 
@@ -74,6 +75,17 @@ with tempfile.TemporaryDirectory() as t:
     for file, blob in checkpoint.items():
         (t / 'made' / file).write_bytes(blob)
     store.publish('step_420', [t / 'made' / file for file in checkpoint])
+    # 一台机器传到一半就没了：另一台接着跑时，先清掉半份，再传自己的
+    store.put('step_440/files/model.safetensors.00000', b'half sent')
+    (t / 'run').mkdir()
+    assert store.restore(t / 'run') == 420 and not any('step_440' in k for k in bucket.files), '传到一半的断点还留在 B2 里'
+    store.put('step_440/files/model.safetensors.00000', b'other bytes')
+    del bucket.files[mixed_b2.CHECKPOINT_PREFIX + 'step_440/files/model.safetensors.00000']
+    mixed_b2.CHECKPOINT_PREFIX = mixed_b2.PREFIX + 'checkpoints/baseline-mixed-grpo/'
+    for step, value in ((20, 0.8), (40, 0.7)):  # 另一个训练，第 20 步更好
+        (t / 'made' / 'config.json').write_text(f'{{"step": {step}}}')
+        store.publish(f'step_{step}', [t / 'made' / file for file in checkpoint])
+        store.rank(step, value)
     bucket.open, bucket.calls = False, 0
 
     new = t / 'new'
@@ -85,6 +97,10 @@ with tempfile.TemporaryDirectory() as t:
     assert run(new, 'model') is None
     got = {p.name: p.read_bytes() for p in (new / 'checkpoints/baseline-mixed-v2r1/step_420').iterdir()}
     assert got == {k: v for k, v in checkpoint.items() if k != 'trainer_state.pt'}, '模型和原来的不一样'
+    assert run(new, 'model', 'baseline-mixed-grpo') is None
+    folder, = (new / 'models').iterdir()
+    assert folder.name == 'baseline-mixed-grpo-step_20' and (folder / 'config.json').read_text() == '{"step": 20}' and not (folder / 'trainer_state.pt').exists(), '拿错了一步'
+    assert '没有' in str(run(new, 'model', 'baseline-mixed-nothing'))
 
     class Artifact:  # 假的 W&B
         def artifact(self, name): assert name == 'meeting-sum-grpo/baseline-mixed-v2r1-rollouts:v0', name; return self
@@ -94,7 +110,7 @@ with tempfile.TemporaryDirectory() as t:
     assert 'rollouts' in str(run(new, 'something')), '不认识的参数没有给出用法'
 
     piece = next(k for k in bucket.files if 'train.jsonl' in k)
-    good, bucket.files[piece] = bucket.files[piece], (b'x' * len(bucket.files[piece][0]), bucket.files[piece][1])
+    good, bucket.files[piece] = bucket.files[piece], (b'x' * len(bucket.files[piece][0]), *bucket.files[piece][1:])
     said = run(t / 'bad')
     assert 'Checksum' in str(said) and not (t / 'bad' / 'datasets' / mixed_split.SPLIT).exists(), said
     bucket.files[piece] = good
