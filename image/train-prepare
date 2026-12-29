@@ -20,9 +20,9 @@ done
 for path in "$CODE"/*; do
   name=${path##*/} there=$NOTEBOOKS/${path##*/}
   if [[ ! -e "$there" ]]; then
-    # 先复制成临时名字，完整了再改名：中途断掉不会留下半份
+    # 先复制成临时名字，完整了再改名：中途断掉不会留下半份。不用 cp -a：有的网络硬盘不让改文件的主人，cp -a 会当成失败
     rm -rf "$there.part"
-    if cp -a "$path" "$there.part" && mv "$there.part" "$there"; then echo "已放好代码：$there"; else echo "没能复制到 $there" >&2; fi
+    if cp -r "$path" "$there.part" && mv "$there.part" "$there"; then echo "已放好代码：$there"; else echo "没能复制到 $there" >&2; fi
   elif ! diff -rq -x __pycache__ -x '*.log' "$path" "$there" > /dev/null 2>&1; then
     say "$there 和镜像里的不完全一样，没有动它（镜像里的那份在 $path）"
   fi
