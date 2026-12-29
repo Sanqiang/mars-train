@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Environment and base model for the judge SFT, both on the machine's temporary disk (/tmp): nothing lands in the paid
+# /storage. Run again after every machine start; what is there already is skipped. Starts no training.
+set -euo pipefail
+stamp() { echo "[Setup] $(date '+%T') $*"; }
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | grep -q 'A100.*80GB' || { echo 'Stopped: this needs the free A100 80GB.' >&2; exit 3; }
+V=/tmp/judge-sft
+# In the Docker image this environment is ready (/tmp/judge-sft is a link into the image), and after the first start of a machine it is, too: then nothing is
+# installed and no network is needed.
+if "$V/bin/python" - /notebooks/mixed_requirements.txt 2>/dev/null <<'P'
+import sys
+from importlib.metadata import version
+want = dict(line.strip().split('==') for line in open(sys.argv[1]) if '==' in line)
+want.update({'fla-core': '0.6.0', 'flash-linear-attention': '0.6.0', 'triton': '3.6.0', 'peft': '0.22.0', 'accelerate': '1.16.0', 'causal-conv1d': '1.7.0'})
+assert len(want) > 190 and all(version(name) == number for name, number in want.items())
+P
+then
+  stamp 'python packages: all there already'
+  source "$V/bin/activate"
+else
+  stamp 'python packages (the versions of the GRPO runs, plus peft)'
+  [[ -x "$V/bin/python" ]] || python3 -m venv "$V"
+  [[ -x "$V/bin/uv" ]] || "$V/bin/python" -m pip install -q uv
+  source "$V/bin/activate"
+  uv pip install -q -r /notebooks/mixed_requirements.txt
+  uv pip install -q 'peft==0.22.0' 'accelerate==1.16.0' -c /notebooks/mixed_requirements.txt
+  # flash-linear-attention 0.6.1 (the version of the GRPO runs) has a new backward kernel that reads outside its memory on the A100
+  # with this model's 16 key and 48 value heads, under Triton 3.6.0 and 3.7.1 alike. 0.6.0 does not have that kernel; with Triton
+  # 3.6.0 it was checked on the same A100 against exact arithmetic (its issue 1598). train_judge_sft.py checks it again at every
+  # start. Only this environment differs; the one of the GRPO runs stays as it is.
+  uv pip install -q --no-deps 'fla-core==0.6.0' 'flash-linear-attention==0.6.0' 'triton==3.6.0'
+  if ! python -c 'import torch,causal_conv1d' 2>/dev/null; then
+    stamp 'causal-conv1d'
+    MAX_JOBS=8 TORCH_CUDA_ARCH_LIST=8.0 python -m pip install -q --no-build-isolation --no-deps causal-conv1d==1.7.0
+  fi
+fi
+python - <<'P'
+import importlib.metadata as m
+print('[Setup]', ', '.join(f'{n} {m.version(n)}' for n in ('torch','triton','transformers','peft','accelerate','flash-linear-attention','causal-conv1d','vllm')))
+P
+stamp 'base model Qwen/Qwen3.8-27B (55.6 GB, official repository, fixed version)'
+M=/tmp/models/Qwen3.8-27B
+if [[ ! -f "$M/.complete" ]]; then
+  hf download Qwen/Qwen3.8-27B --revision 37561816e66b5b9153b1b64c10968c18c1e6f4a0 --local-dir "$M" > /tmp/hf_download.log 2>&1 || { tail -5 /tmp/hf_download.log; exit 1; }
+  python - "$M" <<'P'
+import json, sys, pathlib
+m = pathlib.Path(sys.argv[1]); index = json.loads((m / 'model.safetensors.index.json').read_text())
+files = sorted(set(index['weight_map'].values())); size = sum((m / f).stat().st_size for f in files)
+assert size == 55563006776, size
+print(f'[Setup] {len(files)} weight files, {size/1e9:.1f} GB, size as published'); (m / '.complete').write_text('ok')
+P
+fi
+stamp 'ready'
