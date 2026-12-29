@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # 自己开 JupyterLab：docker run … -p 8888:8888 <镜像> train-jupyter
-# vast.ai（用 Jupyter 方式开机）和 Paperspace 会自己开，不需要这个。
+# vast.ai（用 Jupyter 方式开机）、clore.ai 和 Paperspace 上会自动开，不需要这个。
 # 口令用环境变量 JUPYTER_TOKEN；没给就随机生成一个，写在下面这行地址里。端口用 JUPYTER_PORT，默认 8888。
 set -euo pipefail
 train-prepare -q
-export JUPYTER_TOKEN=${JUPYTER_TOKEN:-$(od -An -N 20 -tx1 /dev/urandom | tr -d ' \n')}
 port=${JUPYTER_PORT:-8888}
-echo "JupyterLab 的地址：http://<这台机器的地址>:$port/lab?token=$JUPYTER_TOKEN"
+if [[ -z "${JUPYTER_TOKEN:-}" ]]; then
+  export JUPYTER_TOKEN=$(od -An -N 20 -tx1 /dev/urandom | tr -d ' \n')
+  echo "JupyterLab 的地址：http://<这台机器的地址>:$port/lab?token=$JUPYTER_TOKEN"
+fi
 exec jupyter lab --allow-root --ip=0.0.0.0 --port="$port" --no-browser --ServerApp.root_dir=/ --ServerApp.preferred_dir=/notebooks

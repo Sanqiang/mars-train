@@ -11,10 +11,12 @@ done
 [[ "${1:-}" == --env ]] && exit $bad
 
 echo '== 显卡'
-gpu=$(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader 2>/dev/null) || gpu=
-echo "${gpu:-没有找到显卡。docker run 要加 --gpus 1}" | sed 's/^/  /'
-[[ "$gpu" == *A100*80GB* ]] || echo '  训练脚本只认 A100 80GB，在别的显卡上会拒绝启动。'
-(( $(wc -l <<< "$gpu") < 2 )) || echo '  看得到不止一块显卡，训练脚本会出错。docker run 时用 --gpus device=0 只给一块。'
+gpu=$(nvidia-smi --query-gpu=index,name,memory.total,memory.used,driver_version --format=csv,noheader 2>/dev/null) || gpu=
+echo "${gpu:-没有找到显卡。docker run 要加 --gpus all}" | sed 's/^/  /'
+use=${CUDA_VISIBLE_DEVICES:-0}
+[[ $(nvidia-smi -i "$use" --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null) =~ (A100|RTX\ PRO\ 6000).*,\ *([0-9]+)$ ]] && (( BASH_REMATCH[2] >= 80000 )) ||
+  echo '  训练脚本只认 A100 80GB 和 RTX PRO 6000，在别的显卡上会拒绝启动。'
+(( $(wc -l <<< "$gpu") < 2 )) || echo "  有几块显卡，一次训练只用一块：现在是第 $use 块。想用另一块，在命令前面加 CUDA_VISIBLE_DEVICES=1"
 
 echo '== 硬盘'
 for path in /tmp /storage /notebooks; do echo "  $path 剩 $(df -h --output=avail "$path" | tail -1 | tr -d ' ')"; done

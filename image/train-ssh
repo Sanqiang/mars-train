@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# 开 SSH（22 端口，用户 root）。公钥用环境变量 SSH_KEY，口令用 SSH_PASSWORD，至少给一个。容器启动时看到它们会自动运行，clore.ai 就是这样传的。
+# 镜像里只放了 SSH 服务的安装包，这时才装：每台机器的主机密钥都是当场生成的，各不相同。vast.ai 和 Paperspace 用不到它。
+set -euo pipefail
+[[ -n "${SSH_KEY:-}${SSH_PASSWORD:-}" ]] || { echo '先给 SSH_KEY（公钥）或 SSH_PASSWORD（口令）' >&2; exit 2; }
+[[ -x /usr/sbin/sshd ]] || DEBIAN_FRONTEND=noninteractive dpkg -i /opt/ssh/*.deb > /tmp/ssh.log 2>&1 || { tail -5 /tmp/ssh.log >&2; exit 1; }
+install -d -m 700 /root/.ssh
+install -d /run/sshd
+touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
+while IFS= read -r line; do
+  [[ -z "$line" ]] || grep -qxF -- "$line" /root/.ssh/authorized_keys || echo "$line" >> /root/.ssh/authorized_keys
+done <<< "${SSH_KEY:-}"
+login=prohibit-password
+if [[ -n "${SSH_PASSWORD:-}" ]]; then chpasswd <<< "root:$SSH_PASSWORD"; login=yes; fi
+printf 'PermitRootLogin %s\nClientAliveInterval 60\n' "$login" > /etc/ssh/sshd_config.d/train.conf
+ssh-keygen -A > /dev/null
+pgrep -x sshd > /dev/null || /usr/sbin/sshd
+echo 'SSH 开好了：22 端口，用户 root'

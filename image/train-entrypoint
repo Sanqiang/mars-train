@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
-# 容器启动时运行：先放好路径和代码，再运行你给的命令。没给命令：有终端就打开终端，没有就一直开着等你连进来。
+# 容器启动时运行：先放好路径和代码，再运行你给的命令。
+# 没给命令时看环境变量：有 SSH_KEY 或 SSH_PASSWORD 就开 SSH（22 端口），有 JUPYTER_TOKEN 就开 JupyterLab（8888 端口），然后一直开着。
+# 一个都没有：有终端就打开终端，没有就一直开着等你连进来。
+#   train-entrypoint --services   只开上面两样，然后马上结束。由 /root/onstart.sh 调用，见那里
 train-prepare
-if (( $# )); then exec "$@"; fi
-if [[ -t 0 ]]; then exec bash; fi
-echo '容器已经准备好，会一直开着。用 docker exec -it <容器名> bash 或云平台的网页终端进来，先运行 train-check。'
+if (( $# )) && [[ "$1" != --services ]]; then exec "$@"; fi
+opened=
+if [[ -n "${SSH_KEY:-}${SSH_PASSWORD:-}" ]]; then train-ssh && opened=1; fi
+if [[ -n "${JUPYTER_TOKEN:-}" ]]; then
+  # 万一它退出了，就再开。有锁：运行几次也只开一个
+  setsid flock -n /tmp/.train-jupyter.lock bash -c 'while :; do train-jupyter; sleep 5; done' < /dev/null >> /tmp/jupyter.log 2>&1 &
+  echo 'JupyterLab 开好了：8888 端口，口令是你给的 JUPYTER_TOKEN。日志在 /tmp/jupyter.log'
+  opened=1
+fi
+[[ "${1:-}" != --services ]] || exit 0
+if [[ -z "$opened" && -t 0 ]]; then exec bash; fi
+echo '容器已经准备好，会一直开着。进来以后先运行 train-check。没开 SSH 和 Jupyter 的话，用 docker exec -it <容器名> bash 进来。'
 exec sleep infinity

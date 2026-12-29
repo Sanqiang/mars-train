@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""训练完，把最好的模型打成一个文件，好拿走：租来的机器一退掉，上面的东西就没了。
+  train-pack          列出这台机器上的训练，和每个训练最好的一步
+  train-pack <名字>    把它最好的一步打包成 /storage/<名字>-step_N.tar。不带优化器的状态：那占大头，只有接着训练才用得上"""
+import json, os, sys, tarfile
+from pathlib import Path
+
+STORAGE = Path(os.getenv('RL_STORAGE', '/storage'))
+
+
+def runs():
+    """名字 -> (最好的一步, 分数, 它的文件夹)。没有验证过的，取最后一步。"""
+    found = {}
+    for file in sorted((STORAGE / 'checkpoints').glob('*/rewards.json')):  # run_rl.sh、run_offline.sh、run_distill.sh
+        scores = {int(k): v for k, v in json.loads(file.read_text()).items()}
+        steps = {int(p.name[5:]): p for p in file.parent.glob('step_*') if (p / 'config.json').is_file()}
+        if steps:
+            step = max(steps, key=lambda s: (scores.get(s) is not None, scores.get(s) or 0, s))
+            found[file.parent.name] = step, scores.get(step), steps[step]
+    for file in sorted((STORAGE / 'judge_sft').glob('*/best.json')):  # 裁判 SFT
+        best = json.loads(file.read_text())
+        found[file.parent.name] = best['step'], best['reward_corr'], file.parent / 'adapters' / f"step_{best['step']:04d}"
+    return found
+
+
+def main(name=None):
+    found = runs()
+    if name is None:
+        for run, (step, score, folder) in found.items():
+            size = sum(p.stat().st_size for p in folder.rglob('*') if p.is_file() and p.name != 'trainer_state.pt')
+            print(f"{run}：最好的是第 {step} 步，{'没有验证过' if score is None else f'分数 {score:.3f}'}，打包约 {size / 1e9:.1f} GB")
+        print('打包：train-pack <名字>' if found else f'{STORAGE} 里还没有训练好的模型（用 RL_B2=1 训练的，断点在 B2 里）')
+        return
+    if name not in found:
+        sys.exit(f'没有叫 {name} 的训练。有这些：{"、".join(found) or "一个也没有"}')
+    step, score, folder = found[name]
+    target = STORAGE / f'{name}-step_{step}.tar'
+    part = target.with_suffix('.part')
+    with tarfile.open(part, 'w') as tar:
+        tar.add(folder, arcname=target.stem, filter=lambda f: None if f.name.endswith(('/trainer_state.pt', '/b2-staged.json')) else f)
+    part.rename(target)
+    print(f'打包好了：{target}，{target.stat().st_size / 1e9:.1f} GB。在 Jupyter 的文件列表里点进 storage，右键它 → Download；或者用 scp 拷走')
+
+
+main(*sys.argv[1:2])
