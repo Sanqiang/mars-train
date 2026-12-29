@@ -1,0 +1,14 @@
+{
+ "argv": [
+  "/opt/venvs/judge-sft/bin/python",
+  "-c",
+  "import sys; sys.path.append('/opt/venvs/jupyter/lib/python3.11/site-packages'); from ipykernel.kernelapp import launch_new_instance; launch_new_instance()",
+  "-f",
+  "{connection_file}"
+ ],
+ "display_name": "裁判 SFT 训练环境",
+ "language": "python",
+ "metadata": {
+  "debugger": true
+ }
+}

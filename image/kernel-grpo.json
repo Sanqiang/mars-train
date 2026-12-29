@@ -1,0 +1,14 @@
+{
+ "argv": [
+  "/opt/venvs/grpo/bin/python",
+  "-c",
+  "import sys; sys.path.append('/opt/venvs/jupyter/lib/python3.11/site-packages'); from ipykernel.kernelapp import launch_new_instance; launch_new_instance()",
+  "-f",
+  "{connection_file}"
+ ],
+ "display_name": "GRPO / RL 训练环境",
+ "language": "python",
+ "metadata": {
+  "debugger": true
+ }
+}
