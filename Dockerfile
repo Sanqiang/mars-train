@@ -59,13 +59,15 @@ ENV PATH=/opt/venvs/jupyter/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 RUN for env in grpo judge-sft jupyter; do /opt/venvs/$env/bin/python -m compileall -q -j 0 /opt/venvs/$env/lib/python3.11/site-packages > /dev/null || true; done
 
 COPY image/check_env.py image/new-terminal.sh /opt/image/
-COPY --chmod=755 image/train-prepare image/train-entrypoint image/train-check image/train-jupyter /usr/local/bin/
+COPY --chmod=755 image/train-prepare image/train-entrypoint image/train-check image/train-data image/train-jupyter /usr/local/bin/
 COPY image/kernel-grpo.json /opt/venvs/jupyter/share/jupyter/kernels/grpo/kernel.json
 COPY image/kernel-judge-sft.json /opt/venvs/jupyter/share/jupyter/kernels/judge-sft/kernel.json
 COPY code/ /opt/code/
 # 打开终端时也放好路径和代码：vast.ai 和 Paperspace 会跳过下面的 ENTRYPOINT
 RUN train-prepare; rm -f /tmp/.train-prepare.lock; echo '. /opt/image/new-terminal.sh' >> /etc/bash.bashrc
 
+# 换回 Docker 默认的 shell：vast.ai 会在这个镜像上接着运行它自己的命令，上面那种一出错就停的写法会一起传给它
+SHELL ["/bin/sh", "-c"]
 ARG REVISION=local
 LABEL org.opencontainers.image.title="mars-train" org.opencontainers.image.revision="$REVISION"
 WORKDIR /notebooks

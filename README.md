@@ -19,12 +19,20 @@ ghcr.io/sanqiang/mars-train:latest
 | 没有 | 从哪来 |
 |---|---|
 | 密钥 | 启动时给，或者在终端里按提示粘贴 |
-| 会议数据、关键事实清单、训练断点 | `/storage`。Paperspace 上是现成的，换到别的机器要先拷过去 |
+| 会议数据、关键事实清单、训练断点 | `/storage`。Paperspace 上是现成的。别的机器上，GRPO 的数据用 `train-data` 从 B2 下载，裁判 SFT 的要自己拷过去 |
 | 模型权重 | 启动脚本自动从 Hugging Face 下载，版本固定：2B 约 5 GB，27B 约 56 GB。Paperspace 关机会清空 `/tmp`，所以每次开机都要重新下载 |
 
 ## 在 vast.ai 上用
 
-**1. 建一个模板**（Templates → New），填这几栏：
+**1. 填密钥**：在 vast.ai 账号设置的 Environment Variables 里填，以后每台机器的终端里都有。不要写进模板。
+
+| 名字 | 用在哪 |
+|---|---|
+| `WANDB_API_KEY` | 画曲线 |
+| `OPENAI_API_KEY` | GRPO 的裁判 Luna，按次收费。裁判 SFT 不用 |
+| `B2_BUCKET`、`B2_ENDPOINT`、`B2_KEY_ID`、`B2_APPLICATION_KEY` | 下载 GRPO 的会议数据，给断点留一份备份。在 B2 新建一个只能进这一个桶的密钥，别用管所有桶的 |
+
+**2. 建一个模板**（Templates → New）：
 
 | 栏目 | 填什么 |
 |---|---|
@@ -34,14 +42,20 @@ ghcr.io/sanqiang/mars-train:latest
 | On-start Script | 空着 |
 | Disk Space | GRPO 等 2B 的训练 100 GB，裁判 SFT 200 GB。开机以后不能再改 |
 
-**2. 选机器**：1 块 A100，显存 80 GB，SXM4 和 PCIE 都行；CUDA 12.8 或更新，内存 64 GB 以上。会用到密钥和会议数据，所以最好勾上 Secure Cloud：机器是别人的，这一类管得最严。
+**3. 选机器**：1 块 A100，显存 80 GB，SXM4 和 PCIE 都行；CUDA 12.8 或更新；内存最好有 90 GB（Paperspace 那台是 88 GB）。机器是别人的，又要放密钥和会议数据，所以最好只看 Secure Cloud。
 
-**3. 进去**：点机器卡片上的 Jupyter 按钮，开一个终端，先运行 `train-check`。代码已经在 `/notebooks` 里。
+**4. 进去**：点机器卡片上的 Jupyter 按钮，开一个终端。代码已经在 `/notebooks` 里。
 
-- **密钥**：填在 vast.ai 账号设置的 Environment Variables 里（`WANDB_API_KEY`、`OPENAI_API_KEY`），以后每台机器的终端里都有。不要写进模板。
+| 顺序 | 命令 | 做什么 |
+|---|---|---|
+| 1 | `train-check` | 看这台机器行不行，还缺什么 |
+| 2 | `train-data` | 从 B2 把 GRPO 的会议数据和关键事实清单下载到 `/storage`。每台新机器做一次 |
+| 3 | 见下面“进去以后” | 开始训练 |
+
 - **notebook**：新建时选“GRPO / RL 训练环境”或“裁判 SFT 训练环境”，就能直接用训练的那套 torch。默认的 Python 3 里没有 torch。
-- **数据**：`/storage` 一开始是空的，会议数据和断点要自己放进去。
-- **花钱**：它不会自动关机。Stop 以后硬盘还在收费；Destroy 才完全停，但里面的东西也没了，先把 `/storage` 里的断点拷走。
+- **裁判 SFT**：它的数据和断点现在只在 Paperspace 的 `/storage` 里，要先拷过来才能跑。
+- **断点**：填了 B2 的四项，`run_rl.sh` 的断点会自动存一份到 B2，换一台机器能接着跑。其他训练（裁判 SFT、DPO、OPD 等）的断点只在这台机器上，要自己拷走。
+- **花钱**：它不会自动关机。Stop 以后硬盘还在收费；Destroy 才完全停，但里面的东西也没了。
 
 ## 在 Paperspace 上用
 
@@ -82,6 +96,7 @@ docker exec -it mars bash
 | 命令 | 做什么 |
 |---|---|
 | `train-check` | 查环境、显卡、硬盘、数据、断点、密钥，看还缺什么。有显卡时会真的算一小段。不花钱 |
+| `train-data` | 从 B2 把 GRPO 等 RL 训练的会议数据和关键事实清单下载到 `/storage`，已经有的不再下载 |
 | `bash /notebooks/judge_data/start_sft.sh` | 启动裁判 SFT，有断点就接着跑。加 `--status` 看进度 |
 | `bash /notebooks/rl/meeting/run_rl.sh grpo --check` | 只检查 GRPO 的数据和设置，不花钱 |
 | `RL_MAX_STEPS=10 RL_RUN_SUFFIX=-trial bash /notebooks/rl/meeting/run_rl.sh grpo` | 先试 10 步。裁判 Luna 按次收费，约 $0.7 |
@@ -107,8 +122,9 @@ docker exec -it mars bash
 - 裁判 SFT 读数据、分词、排训练计划、算验证分数。
 - JupyterLab 用 Paperspace 的启动命令能打开。
 - 装作 vast.ai 开一次机：Jupyter 和 SSH 都能进，密钥、代码、两套训练环境和 notebook 内核都能用。
+- `train-data` 能把存进 B2 的东西原样拿回来（用的是一个假的 B2）。
 
 **还没试过的：**
 
 - 真正的显卡训练。GitHub 的机器没有显卡，第一次在 A100 上用时，先运行 `train-check`。
-- 真的在 vast.ai 和 Paperspace 上开机。上面的填法来自它们的官方文档。
+- 真的在 vast.ai 和 Paperspace 上开机，和从真的 B2 下载。上面的填法来自它们的官方文档。
