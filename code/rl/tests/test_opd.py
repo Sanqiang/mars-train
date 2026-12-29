@@ -33,14 +33,17 @@ def near(a, b, tol=1e-9):
 
 g, V = torch.Generator().manual_seed(5), 40
 tables = lambda lengths, scale=1.5: [scale * torch.randn(n, V, generator=g) for n in lengths]
-draw = lambda logits: [torch.multinomial(x.softmax(-1), 1, generator=g)[:, 0] for x in logits]
+# The words were drawn from the student's tables with PyTorch 2.2.2, and the numbers below belong to them. PyTorch 2.10 draws other words from the same seed, so
+# they are written down here. One step of the generator for each list, as the drawing took it: the tables that come after it stay the same.
+words = lambda *lists: [(torch.rand(1, generator=g), torch.tensor(x))[1] for x in lists]
 ONE = dict(lengths=(3, 7, 4, 9, 5))
 ONE.update(zip(('student', 'teacher', 'base', 'probe'), [tables(ONE['lengths']) for _ in range(4)]))
-ONE['tokens'] = draw(ONE['student'])
+ONE['tokens'] = words([26, 38, 29], [8, 0, 20, 34, 19, 33, 6], [39, 34, 2, 24], [30, 18, 12, 22, 34, 16, 18, 32, 30], [33, 3, 25, 23, 27])
 TWO = dict(lengths=(3, 7, 4, 9, 5, 2, 6, 8), question=(0, 0, 0, 0, 1, 1, 1, 1), score=(1., 0., 0., 1., 0., 0., 1., 0.))
 TWO['student'], TWO['teacher'] = tables(TWO['lengths']), tables(TWO['lengths'], 1.0)
 TWO['wrong'] = [torch.stack([torch.randn(n, V, generator=g).log_softmax(-1) for _ in range(3)]).logsumexp(0) - math.log(3) for n in TWO['lengths']]
-TWO['tokens'] = draw(TWO['student'])
+TWO['tokens'] = words([11, 29, 16], [13, 11, 4, 36, 4, 31, 1], [10, 29, 34, 28], [31, 20, 38, 19, 11, 16, 13, 2, 15], [32, 28, 14, 7, 1], [12, 28], [37, 19, 32, 11, 9, 9],
+                      [35, 2, 18, 35, 30, 14, 2, 8])
 
 
 def gradient(method, data, at=None, extra=lambda i: {}, seed=None):
