@@ -1116,7 +1116,7 @@ def main():
         raise SystemExit('Retired run ID cannot be used with the new split')
     if (torch.cuda.device_count()!=1 or 'A100' not in torch.cuda.get_device_name(0)
             or torch.cuda.get_device_properties(0).total_memory < 77 * 1024**3):
-        raise SystemExit('Select Free-A100-80G (Free) in Gradient. A single A100 80GB is required.')
+        raise SystemExit('This run requires a single A100 80GB (on Paperspace: Free-A100-80G).')
     os.environ['TEACHER_MODEL'] = TEACHER_MODEL
     luna_key()
     from mixed_b2 import connect

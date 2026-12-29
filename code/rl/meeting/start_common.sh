@@ -7,7 +7,7 @@ need_a100() {
   local spec
   spec=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null) || spec=''
   if ! [[ "$spec" =~ ^NVIDIA[[:space:]]A100(-SXM4-80GB|[[:space:]]80GB[[:space:]]PCIe),[[:space:]]*([0-9]+)$ ]] || (( BASH_REMATCH[2] < 80000 )); then
-    echo 'Stopped. Select Free-A100-80G (Free) in Gradient. This run requires a single A100 80GB.' >&2
+    echo 'Stopped. This run requires a single A100 80GB (on Paperspace: Free-A100-80G).' >&2
     exit 3
   fi
 }
@@ -92,7 +92,8 @@ key_facts() {
   local shared="$RL_STORAGE/keyfacts/baseline-mixed-v2r1"
   [[ -d "$shared" ]] || shared="$RL_STORAGE/keyfacts"
   if ! compgen -G "$shared/*.jsonl" > /dev/null; then
-    echo "Stopped. No key-fact lists in $shared. Recall is measured against them, and every method against those of v2r1." >&2
+    echo "Stopped. No key-fact lists in $shared. Recall is measured against them, and every method against those of v2r1." \
+      'In the Docker image train-data brings them back from B2.' >&2
     exit 4
   fi
   mkdir -p "$MIXED_KEYFACTS_DIR.part"
