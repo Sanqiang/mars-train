@@ -24,7 +24,9 @@ rm -rf /notebooks/judge_data
 pass '路径和代码：缺的会补上，改过的不动，新终端里也一样'
 [[ "$(env -u HF_TOKEN bash -ic 'echo "=$HF_TOKEN="' 2>/dev/null)" == *=made-up-for-the-test=* ]] || fail '启动时给的密钥，新终端里看不到'
 [[ "$(HF_TOKEN=mine bash -ic 'echo "=$HF_TOKEN="' 2>/dev/null)" == *=mine=* ]] || fail '终端里已经有的密钥被换掉了'
+[[ "$(env -i HOME=/root TERM=xterm bash -lic 'echo "=$HF_TOKEN=$LANG="' 2>/dev/null)" == *=made-up-for-the-test=C.UTF-8=* ]] || fail 'Jupyter 开的终端（登录 shell）里没有密钥'
 pass '密钥：启动容器时给的，新终端里也有'
+[[ "$(train-data < /dev/null 2>&1)" == *'缺少 B2_BUCKET'* ]] || fail 'train-data 这个命令起不来'
 /opt/venvs/grpo/bin/python -B /tests/train_data_check.py > /tmp/data.log 2>&1 || { tail -20 /tmp/data.log; fail 'train-data'; }
 pass "$(tail -1 /tmp/data.log)"
 
@@ -35,6 +37,7 @@ case "$*" in
   *driver_version*) echo 'NVIDIA A100-SXM4-80GB, 81920 MiB, 580.00' ;;
   *memory.total*nounits*) echo 'NVIDIA A100-SXM4-80GB, 81920' ;;
   *memory.total*) echo 'NVIDIA A100-SXM4-80GB, 81920 MiB' ;;
+  *utilization.gpu*) echo 'NVIDIA A100-SXM4-80GB, 0 %, 4 MiB' ;;
   *memory.used*) echo 0 ;;
 esac
 X
@@ -47,8 +50,20 @@ pass '裁判 SFT：准备脚本断网也能走完'
 said=$(cd /notebooks/rl/meeting && bash -euo pipefail -c 'source ./start_common.sh; need_a100; python_environment; echo "$(command -v python) $(python -c "import torch, fla, causal_conv1d; print(torch.__version__)")"') || { echo "$said"; fail 'GRPO 的准备脚本'; }
 echo "$said" | sed 's/^/      /'
 [[ "$said" == */opt/venvs/grpo/bin/python\ 2.10.0* ]] || fail 'GRPO 用的不是镜像里的环境'
+sed -i 's/A100-SXM4-80GB/A100 80GB PCIe/' /usr/local/bin/nvidia-smi
+(cd /notebooks/rl/meeting && bash -euo pipefail -c 'source ./start_common.sh; need_a100') && bash /notebooks/judge_data/setup_sft.sh > /dev/null || fail '不认 PCIe 的 A100'
 pass 'GRPO：准备脚本断网也能走完'
+# 看护脚本：失败两次以后不再自己启动；但那是上次开机时记的，就重新数
+mkdir -p /tmp/w; echo '[job] 1 2 3 NEED_HUMAN x' > /tmp/w/sft.log; echo 2 > /tmp/w/tries; echo 'echo started' > /tmp/w/start.sh
+watch() { WATCH_DIR=/tmp/w WATCH_OUT=/tmp/w/out WATCH_TRIES=/tmp/w/tries WATCH_DRIVER='^nobody$' WATCH_START=/tmp/w/start.sh bash /notebooks/judge_data/watch_sft.sh | tail -1; }
+[[ "$(watch)" == *NEED_HUMAN* ]] || fail '看护脚本：失败两次以后还在自己启动'
+touch -d yesterday /tmp/w/tries
+[[ "$(watch)" == *STARTED* && $(cat /tmp/w/tries) == 1 ]] || fail '看护脚本：重新开机以后没有重新数'
+pass '看护脚本'
 rm /usr/local/bin/nvidia-smi
+said=$(train-check 2>&1) || { echo "$said"; fail 'train-check'; }
+[[ "$said" == *没有找到显卡*内存*GB*'没有  RL 训练的会议数据（下载：train-data）'*'没有  WANDB_API_KEY'* ]] || { echo "$said"; fail 'train-check 说得不对'; }
+pass 'train-check'
 
 for command in "lab --ServerApp.trust_xheaders=True --ServerApp.disable_check_xsrf=False --ServerApp.allow_remote_access=True --ServerApp.allow_origin=* --ServerApp.allow_credentials=True" \
                "notebook --NotebookApp.trust_xheaders=True --NotebookApp.disable_check_xsrf=False --NotebookApp.allow_remote_access=True --NotebookApp.allow_origin=*"; do
@@ -74,7 +89,7 @@ ask() { curl -sk -o /tmp/answer -w '%{http_code}' "$@"; }
 for kind in notebook lab; do
   JUPYTER_TOKEN=made-up-token jupyter $kind --allow-root --ip=0.0.0.0 --port=8080 --no-browser --certfile=/tmp/cert.pem --keyfile=/tmp/key.pem > /tmp/jupyter.log 2>&1 &
   for _ in $(seq 60); do ask https://127.0.0.1:8080/api > /dev/null && break; sleep 1; done
-  codes="$(ask https://127.0.0.1:8080/api/status) $(ask -H 'Authorization: token made-up-token' https://127.0.0.1:8080/api/status) $(ask -X POST -H 'Authorization: token made-up-token' https://127.0.0.1:8080/api/terminals)"
+  codes="$(ask https://127.0.0.1:8080/api/status) $(ask -H 'Authorization: token made-up-token' https://127.0.0.1:8080/api/status) $(ask -X POST -H 'Authorization: token made-up-token' https://127.0.0.1:8080/api/terminals)" || true
   terminal=$(cat /tmp/answer)
   kill $! 2>/dev/null || true; wait $! 2>/dev/null || true
   [[ "$codes $terminal" == '403 200 200 '*name* ]] || { echo "$codes $terminal"; tail -20 /tmp/jupyter.log; fail "jupyter $kind 带口令和证书"; }
@@ -83,21 +98,25 @@ done
 JUPYTER_TOKEN= JUPYTER_PORT=9999 train-jupyter > /tmp/jupyter.log 2>&1 &
 for _ in $(seq 60); do ask http://127.0.0.1:9999/api > /dev/null && break; sleep 1; done
 token=$(grep -m 1 -oE 'token=[0-9a-f]{40}' /tmp/jupyter.log) || { cat /tmp/jupyter.log; fail 'train-jupyter 没有给出口令'; }
-codes="$(ask http://127.0.0.1:9999/api/status) $(ask "http://127.0.0.1:9999/api/status?$token")"
+codes="$(ask http://127.0.0.1:9999/api/status) $(ask "http://127.0.0.1:9999/api/status?$token")" || true
 kill $! 2>/dev/null || true; wait $! 2>/dev/null || true
 [[ "$codes" == '403 200' ]] || { echo "$codes"; tail -20 /tmp/jupyter.log; fail 'train-jupyter'; }
 pass 'train-jupyter：自己开 JupyterLab，随机口令'
 /opt/venvs/jupyter/bin/python - <<'X' || fail '在 notebook 里用训练环境'
 import nbclient, nbformat
-for kernel, want in (('grpo', '2.10.0+cu128 0.6.1 /opt/venvs/grpo'), ('judge-sft', '2.10.0+cu128 0.6.0 /opt/venvs/judge-sft'), ('python3', None)):
-    code = "import torch, sys; from importlib.metadata import version; print(torch.__version__, version('fla-core'), sys.prefix)" if want else 'print(1 + 1)'
-    book = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell(code)])
+import os
+os.environ.pop('HF_TOKEN')  # Jupyter 不一定有启动容器时给的密钥，内核要自己去拿
+line = "import torch, sys, os; from importlib.metadata import version; print(torch.__version__, version('fla-core'), sys.prefix, os.getenv('HF_TOKEN'))"
+for kernel, want in (('grpo', '2.10.0+cu128 0.6.1 /opt/venvs/grpo made-up-for-the-test'), ('judge-sft', '2.10.0+cu128 0.6.0 /opt/venvs/judge-sft made-up-for-the-test'), ('python3', None)):
+    cells = [line, f'!python -c "{line}"'] if want else ['print(1 + 1)']
+    book = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell(c) for c in cells])
     nbclient.NotebookClient(book, kernel_name=kernel, timeout=180).execute()
-    text = ''.join(o.get('text', '') for o in book.cells[0].outputs if o.get('name') == 'stdout').strip()
-    print('      notebook 内核', kernel, '->', text)
-    assert text == (want or '2'), text
+    for cell in book.cells:
+        text = ''.join(o.get('text', '') for o in cell.outputs if o.get('name') == 'stdout').strip()
+        print('      notebook 内核', kernel, '->', text)
+        assert text == (want or '2'), text
 X
-pass '在 notebook 里能用两套训练环境'
+pass '在 notebook 里能用两套训练环境，包括 !python 和密钥'
 train-check --env > /tmp/check.log || { cat /tmp/check.log; fail '装完 Jupyter 以后训练环境变了'; }
 pass '训练环境没有被动过'
 cd /tmp/t/rl

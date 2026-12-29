@@ -1,6 +1,6 @@
 """train-data 能不能把 B2 里的东西原样拿回来。不联网：用一个假的 B2，先用训练程序自己的代码把编出来的数据存进去，再让 train-data 下载。
 在镜像里运行：/opt/venvs/grpo/bin/python /tests/train_data_check.py [train-data 的位置]"""
-import hashlib, io, json, os, runpy, sys, tempfile
+import hashlib, io, json, os, runpy, sys, tempfile, types
 from pathlib import Path
 
 import boto3
@@ -13,7 +13,9 @@ sys.path.insert(0, os.environ.setdefault('RL_CODE', '/opt/code/rl/meeting'))
 class Bucket:
     """假的 B2：只会训练程序用到的几个动作。"""
     def __init__(self): self.files, self.open, self.calls = {}, True, 0
-    def get_bucket_acl(self, Bucket): self.calls += 1; return dict(Owner=dict(ID='me'), Grants=[dict(Grantee=dict(Type='CanonicalUser', ID='me'))])
+    def get_bucket_acl(self, Bucket):
+        assert self.open, 'train-data 用了只读的密钥没有的权限'
+        return dict(Owner=dict(ID='me'), Grants=[dict(Grantee=dict(Type='CanonicalUser', ID='me'))])
     def get_paginator(self, name): return self
     def paginate(self, Bucket, Prefix): return [dict(Contents=[dict(Key=k) for k in sorted(self.files) if k.startswith(Prefix)])]
     def put_object(self, Bucket, Key, Body, Metadata, ContentMD5):
@@ -24,13 +26,14 @@ class Bucket:
             raise ClientError(dict(Error=dict(Code='404')), 'HeadObject')
         body, meta = self.files[Key]
         return dict(VersionId='1', ContentLength=len(body), Metadata=meta, ETag=hashlib.md5(body).hexdigest(), LastModified=len(self.files))
-    def get_object(self, Bucket, Key, VersionId=None): return dict(Body=io.BytesIO(self.files[Key][0]))
+    def get_object(self, Bucket, Key, VersionId=None): self.calls += 1; return dict(Body=io.BytesIO(self.files[Key][0]))
 
 
-def run(storage, **env):
+def run(storage, *what, **env):
     """运行一次 train-data，像在新机器上那样从头加载。返回它的结束语，成功是 None。"""
     for name in ('mixed_b2', 'mixed_keyfacts'):
         sys.modules.pop(name, None)
+    sys.argv = ['train-data', *what]
     settings = dict(B2_BUCKET='b', B2_ENDPOINT='s3.us-west-004.backblazeb2.com', B2_KEY_ID='made-up', B2_APPLICATION_KEY='made-up', RL_STORAGE=str(storage))
     os.environ.update({**settings, **env})
     try:
@@ -61,13 +64,34 @@ with tempfile.TemporaryDirectory() as t:
     mixed_b2.PART = 100  # 小块，好让每个文件都分成几块
     store.publish(mixed_split.DATA_TAG, [t / 'made' / name for name in files])
     mixed_keyfacts.backup(store)
-    lists, bucket.open, bucket.calls = mixed_keyfacts.store_path(), False, 0
+    lists, os.environ['RL_KEYFACTS'] = mixed_keyfacts.store_path().read_bytes(), mixed_keyfacts.fingerprint()
+    name = mixed_keyfacts.store_path().name
+    mixed_keyfacts.store_path().write_bytes(lists.replace('事实 0'.encode(), '别的 0'.encode()))  # 后来又存了另一份清单：不能拿错
+    mixed_keyfacts.lists(reload=True)
+    mixed_keyfacts.backup(store)
+    checkpoint = {'config.json': b'{}', 'model.safetensors': os.urandom(950), 'tokenizer.json': b'{"a": 1}', 'trainer_state.pt': os.urandom(400)}
+    mixed_b2.CHECKPOINT_PREFIX = mixed_b2.PREFIX + 'checkpoints/baseline-mixed-v2r1/'
+    for file, blob in checkpoint.items():
+        (t / 'made' / file).write_bytes(blob)
+    store.publish('step_420', [t / 'made' / file for file in checkpoint])
+    bucket.open, bucket.calls = False, 0
 
     new = t / 'new'
     assert run(new) is None
     assert {p.name: p.read_bytes() for p in (new / 'datasets' / mixed_split.SPLIT).iterdir()} == files, '会议数据和原来的不一样'
-    assert (new / 'keyfacts/baseline-mixed-v2r1' / lists.name).read_bytes() == lists.read_bytes(), '清单和原来的不一样'
-    assert bucket.calls == 1 and run(new) is None and bucket.calls == 1, '已经有的又去下载了'
+    assert (new / 'keyfacts/baseline-mixed-v2r1' / name).read_bytes() == lists, '清单和原来的不一样'
+    before = bucket.calls
+    assert before and run(new) is None and bucket.calls == before, '已经有的又去下载了'
+    assert run(new, 'model') is None
+    got = {p.name: p.read_bytes() for p in (new / 'checkpoints/baseline-mixed-v2r1/step_420').iterdir()}
+    assert got == {k: v for k, v in checkpoint.items() if k != 'trainer_state.pt'}, '模型和原来的不一样'
+
+    class Artifact:  # 假的 W&B
+        def artifact(self, name): assert name == 'meeting-sum-grpo/baseline-mixed-v2r1-rollouts:v0', name; return self
+        def download(self, root): (Path(root) / 'baseline-mixed-v2r1.jsonl').write_text('{}\n')
+    sys.modules['wandb'] = types.SimpleNamespace(Api=Artifact, errors=types.SimpleNamespace(Error=ConnectionError))
+    assert run(new, 'rollouts') is None and [p.name for p in (new / 'rollouts').iterdir()] == ['baseline-mixed-v2r1.jsonl']
+    assert 'rollouts' in str(run(new, 'something')), '不认识的参数没有给出用法'
 
     piece = next(k for k in bucket.files if 'train.jsonl' in k)
     good, bucket.files[piece] = bucket.files[piece], (b'x' * len(bucket.files[piece][0]), bucket.files[piece][1])
@@ -77,4 +101,4 @@ with tempfile.TemporaryDirectory() as t:
     assert run(t / 'bad') is None, '坏过一次以后就下载不了了'
     sys.stdin = io.StringIO()
     assert 'B2_KEY_ID' in str(run(t / 'none', B2_KEY_ID='')), '少一项设置时没有说清楚'
-print('train-data：原样拿回来了；已经有的不再下载；坏了的不会留下；只读不写')
+print('train-data：数据、清单、模型、旧摘要都原样拿回来了；已经有的不再下载；坏了的不会留下；只读不写')

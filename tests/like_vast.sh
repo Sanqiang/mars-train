@@ -27,4 +27,11 @@ said=$(ssh -tt -i "$work/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=
 echo "$said" | sed 's/^/      /'
 [[ "$said" == *key=made-up* && "$said" == *start_sft.sh* && $(grep -c '结论：没问题' <<< "$said") == 2 ]] || fail 'SSH 进去以后少了密钥、代码或环境'
 echo '通过  SSH 能进，密钥、代码和两套训练环境都在'
+said=$(docker exec like-vast env -i HOME=/root TERM=xterm-256color /bin/bash -lic 'echo key=$WANDB_API_KEY; command -v train-check' 2> /dev/null) || true
+[[ "$said" == *key=made-up*train-check* ]] || { echo "$said"; fail '什么变量都没有的终端里，没有密钥或命令'; }
+# vast.ai 的 SSH 一登录就进 tmux
+said=$(env -u LANG -u LC_ALL ssh -tt -i "$work/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "root@$address" \
+  "TERM=xterm-256color tmux new-session 'bash -ic \"echo 中文 key=\\\$WANDB_API_KEY; sleep 2\"'" 2>&1) || true
+[[ "$said" == *'中文 key=made-up'* ]] || { cat -v <<< "$said" | head -20; fail 'tmux 里中文不对，或者没有密钥'; }
+echo '通过  什么变量都没有的终端里、tmux 里，都有密钥，中文也对'
 docker rm -f like-vast > /dev/null
