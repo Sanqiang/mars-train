@@ -2,7 +2,7 @@
 # Start the judge SFT, or go on with it after the machine was stopped. Safe to run at any time: it never starts a second copy.
 #   bash start_sft.sh            set up the machine if needed, then run_sft.sh in the background
 #   bash start_sft.sh --status   what is going on
-# Only on the free A100 80GB. Makes no paid request. Log: sft.log in this folder.
+# Only on an A100 80GB (on Paperspace the free one). Makes no paid request. Log: sft.log in this folder.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 KEYS=/notebooks/setup_and_download.sh LOG=sft.log

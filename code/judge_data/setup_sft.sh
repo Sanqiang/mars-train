@@ -3,7 +3,7 @@
 # /storage. Run again after every machine start; what is there already is skipped. Starts no training.
 set -euo pipefail
 stamp() { echo "[Setup] $(date '+%T') $*"; }
-nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | grep -q 'A100.*80GB' || { echo 'Stopped: this needs the free A100 80GB.' >&2; exit 3; }
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | grep -q 'A100.*80GB' || { echo 'Stopped: this needs a single A100 80GB (on Paperspace: Free-A100-80G).' >&2; exit 3; }
 V=/tmp/judge-sft
 # In the Docker image this environment is ready (/tmp/judge-sft is a link into the image), and after the first start of a machine it is, too: then nothing is
 # installed and no network is needed.
