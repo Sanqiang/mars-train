@@ -85,4 +85,7 @@ docker exec -it mars bash
 - 裁判 SFT 读数据、分词、排训练计划、算验证分数。
 - JupyterLab 用 Paperspace 的启动命令能打开。
 
-**没有检查过：真正的显卡训练。** GitHub 的机器没有显卡。第一次在 A100 上用时，先运行 `train-check`。
+**还没试过的：**
+
+- 真正的显卡训练。GitHub 的机器没有显卡，第一次在 A100 上用时，先运行 `train-check`。
+- 在 Paperspace 上打开。上面的填法来自官方文档，做镜像时它的控制台正好打不开。
