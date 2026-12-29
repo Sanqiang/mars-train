@@ -12,9 +12,9 @@ age=$(ps -o etimes= -p 1) on=$((age / 60))  # since the machine was started
 (( $(stat -c %Y "$TRIES" 2>/dev/null || echo 0) >= $(date +%s) - age )) || rm -f "$TRIES"  # counted before that (Paperspace empties /tmp, vast.ai does not)
 [[ -f /.launch ]] && left='no time limit' || left="SHUTDOWN_IN $((360 - on)) min"  # /.launch: a machine at vast.ai
 echo "$(date -u '+%F %H:%M') UTC, machine on for $on min, $left"
-gpu=$(nvidia-smi --query-gpu=name,utilization.gpu,memory.used --format=csv,noheader 2>&1)
+gpu=$(nvidia-smi -i "${CUDA_VISIBLE_DEVICES:-0}" --query-gpu=name,utilization.gpu,memory.used --format=csv,noheader 2>&1)
 echo "$gpu"
-[[ "$gpu" == *A100*80GB* ]] || result "WRONG_MACHINE $gpu"
+[[ "$gpu" == *A100*80GB* || "$gpu" == *'RTX PRO 6000'* ]] || result "WRONG_MACHINE $gpu"
 if pgrep -f 'keepalive\.sh' > /dev/null; then echo 'KEEPALIVE: on'; else echo 'KEEPALIVE: off'; fi
 
 python3 - "$OUT" "$LOG" <<'P'

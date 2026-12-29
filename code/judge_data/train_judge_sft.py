@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LoRA SFT of Qwen3.8-27B as the meeting-summary judge, on one A100 80GB, over several 6-hour sessions.
+"""LoRA SFT of Qwen3.8-27B as the meeting-summary judge, on one A100 80GB or RTX PRO 6000, over several sessions.
 
 run_sft.sh calls this file and exam_judge.py in turn: validate, train to the next validation point, validate, ... to the end.
 

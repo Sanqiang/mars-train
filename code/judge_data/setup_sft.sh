@@ -3,7 +3,9 @@
 # /storage. Run again after every machine start; what is there already is skipped. Starts no training.
 set -euo pipefail
 stamp() { echo "[Setup] $(date '+%T') $*"; }
-nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | grep -q 'A100.*80GB' || { echo 'Stopped: this needs a single A100 80GB (on Paperspace: Free-A100-80G).' >&2; exit 3; }
+spec=$(nvidia-smi -i "${CUDA_VISIBLE_DEVICES:-0}" --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null) || spec=
+[[ "$spec" =~ (A100|RTX\ PRO\ 6000).*,\ *([0-9]+)$ ]] && (( BASH_REMATCH[2] >= 80000 )) ||
+  { echo "Stopped: this needs one A100 with 80 GB or one RTX PRO 6000 (on Paperspace: Free-A100-80G). Found: ${spec:-no card}" >&2; exit 3; }
 V=/tmp/judge-sft
 # In the Docker image this environment is ready (/tmp/judge-sft is a link into the image), and after the first start of a machine it is, too: then nothing is
 # installed and no network is needed.
@@ -31,7 +33,7 @@ else
   uv pip install -q --no-deps 'fla-core==0.6.0' 'flash-linear-attention==0.6.0' 'triton==3.6.0'
   if ! python -c 'import torch,causal_conv1d' 2>/dev/null; then
     stamp 'causal-conv1d'
-    MAX_JOBS=8 TORCH_CUDA_ARCH_LIST=8.0 python -m pip install -q --no-build-isolation --no-deps causal-conv1d==1.7.0
+    MAX_JOBS=8 TORCH_CUDA_ARCH_LIST='8.0;12.0' python -m pip install -q --no-build-isolation --no-deps causal-conv1d==1.7.0
   fi
 fi
 python - <<'P'

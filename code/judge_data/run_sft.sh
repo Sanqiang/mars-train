@@ -4,13 +4,14 @@
 set -uo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 source /tmp/judge-sft/bin/activate
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"  # one card: the first, or the one that is named
 say() { echo "[job] $(date '+%F %T') $*"; }
 key() {  # the W&B key, read again before every job because it may come later: only into the environment, never shown or written anywhere
   eval "$(grep -sE '^export WANDB_API_KEY=.' "${SFT_KEYS:-/notebooks/setup_and_download.sh}" | tail -1)"
 }
 free_gpu() {  # the job before may need a moment to let go of the memory
   for _ in $(seq 60); do
-    (( $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits) < 1000 )) && return 0
+    (( $(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=memory.used --format=csv,noheader,nounits) < 1000 )) && return 0
     sleep 2
   done
   say 'NEED_HUMAN the GPU memory is still in use'; return 1
