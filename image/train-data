@@ -1,10 +1,14 @@
 #!/opt/venvs/grpo/bin/python
-"""新机器第一次用：从你的 B2 把 GRPO 等 RL 训练要的会议数据和关键事实清单下载到 /storage。对 B2 只读，不花 OpenAI 的钱，已经有的不再下载。
-要 B2 的四项设置：B2_BUCKET、B2_ENDPOINT、B2_KEY_ID、B2_APPLICATION_KEY。环境里有就直接用，没有就问你；密钥输入时不显示，也不保存。"""
+"""新机器第一次用：把 RL 训练要的东西下载到 /storage。只读，不花 OpenAI 的钱，已经有的不再下载。
+  train-data            会议数据和关键事实清单，从你的 B2。每种 RL 算法都要
+  train-data model      v2r1 最好的模型（第 420 步），从你的 B2。想接着它往下训练时才要
+  train-data rollouts   v2r1 的旧摘要和裁判的评分（438 MB），从你的 W&B。run_offline.sh 的算法才要
+B2 要四项设置：B2_BUCKET、B2_ENDPOINT、B2_KEY_ID、B2_APPLICATION_KEY。环境里有就直接用，没有就问你；密钥输入时不显示，也不保存。"""
 import getpass, os, shutil, sys
 from pathlib import Path
 
 STORAGE = Path(os.getenv('RL_STORAGE', '/storage'))
+LISTS = os.getenv('RL_KEYFACTS', 'cdc2fde1e5b77798')  # v2r1 用的那份清单的指纹：各种算法都和它比，必须是同一份
 os.environ['RL_ALGO'] = 'grpo'
 os.environ['MIXED_KEYFACTS_DIR'] = str(STORAGE / 'keyfacts' / 'baseline-mixed-v2r1')  # 每个算法开始训练时，从这里各抄一份
 sys.path.insert(0, os.getenv('RL_CODE', '/notebooks/rl/meeting'))
@@ -12,6 +16,13 @@ import mixed_b2, mixed_keyfacts
 from botocore.exceptions import BotoCoreError, ClientError
 from mixed_split import DATA_TAG, SPLIT
 
+
+class ReadOnly(mixed_b2.Store):
+    def __init__(self, client, bucket):  # 训练程序连上时还会查桶是不是私有的，那要多一项权限。这里只下载，不查，只读的密钥就够
+        self.c, self.b = client, bucket
+
+
+mixed_b2.Store = ReadOnly
 HINTS = dict(B2_BUCKET='桶的名字', B2_ENDPOINT='例如 s3.us-west-004.backblazeb2.com', B2_KEY_ID='keyID', B2_APPLICATION_KEY='applicationKey，输入时不显示')
 
 
@@ -26,28 +37,68 @@ def connect():
     return mixed_b2.connect()
 
 
-def main():
-    data, facts = STORAGE / 'datasets' / SPLIT, mixed_keyfacts.store_path()
-    store = None if data.is_dir() and facts.is_file() else connect()
-    if data.is_dir():
-        texts = mixed_keyfacts.split_texts(root=data)
-        print(f'会议数据已经有了：{data}')
-    else:
-        part = data.with_name(data.name + '.part')  # 核对完再改名：中途断掉不会留下半份
-        shutil.rmtree(part, ignore_errors=True)
-        part.mkdir(parents=True)
+def new(folder):
+    """先下载到这个临时文件夹，核对完再改成真名：中途断掉不会留下半份。"""
+    part = folder.with_name(folder.name + '.part')
+    shutil.rmtree(part, ignore_errors=True)
+    part.mkdir(parents=True)
+    return part
+
+
+def data():
+    folder, facts = STORAGE / 'datasets' / SPLIT, mixed_keyfacts.store_path()
+    store = None if folder.is_dir() and facts.is_file() else connect()
+    if not folder.is_dir():
+        part = new(folder)
         store.download(DATA_TAG, part)
-        texts = mixed_keyfacts.split_texts(root=part)  # 指纹和条数不对就停
-        part.rename(data)
-        print(f'会议数据下载好了：{data}')
-    if not facts.is_file() and not mixed_keyfacts.restore(store):
-        sys.exit('B2 里没有关键事实清单')
-    if not mixed_keyfacts.report(texts) or mixed_keyfacts.usable(texts):
-        sys.exit(f'关键事实清单不完整：{facts}')
-    print('可以训练了。先检查一遍：bash /notebooks/rl/meeting/run_rl.sh grpo --check')
+        mixed_keyfacts.split_texts(root=part)  # 指纹和条数不对就停
+        part.rename(folder)
+    texts = mixed_keyfacts.split_texts(root=folder)
+    print(f'会议数据：{folder}')
+    if not facts.is_file() and not mixed_keyfacts.restore(store, LISTS):
+        sys.exit(f'B2 里没有 v2r1 的关键事实清单（指纹 {LISTS}）')
+    if not mixed_keyfacts.report(texts) or mixed_keyfacts.usable(texts) or mixed_keyfacts.fingerprint() != LISTS:
+        sys.exit(f'这份关键事实清单不完整，或者不是 v2r1 的：{facts}。把它改个名字，再运行一次 train-data')
+    print('GRPO 可以训练了。先检查一遍：bash /notebooks/rl/meeting/run_rl.sh grpo --check')
 
 
+def model():
+    step = 'step_420'
+    folder = STORAGE / 'checkpoints' / 'baseline-mixed-v2r1' / step
+    if not folder.is_dir():
+        store = connect()
+        mixed_b2.CHECKPOINT_PREFIX = mixed_b2.PREFIX + 'checkpoints/baseline-mixed-v2r1/'
+        files = {name: parts for name, parts in store.manifest(step).items() if name != 'trainer_state.pt'}  # 优化器的状态，只有 v2r1 自己续跑才用得上
+        print(f'要下载 {sum(size for parts in files.values() for _, size, _ in parts) / 1e9:.1f} GB', flush=True)
+        part = new(folder)
+        for name, parts in files.items():
+            with (part / name).open('wb') as f:
+                for i, (digest, size, version) in enumerate(parts):
+                    piece = store.read(f'{step}/files/{name}.{i:05d}', version)
+                    mixed_b2.require(len(piece) == size and mixed_b2.sha(piece) == digest, 'Checksum failed ' + name)
+                    f.write(piece)
+        part.rename(folder)
+    print(f'v2r1 的模型：{folder}。接着它训练：在命令前面加 STUDENT_MODEL_PATH={folder} RL_RUN_SUFFIX=-from-v2r1')
+
+
+def rollouts():
+    path = STORAGE / 'rollouts' / 'baseline-mixed-v2r1.jsonl'
+    if not path.is_file():
+        import wandb
+        part = new(path)
+        try:
+            wandb.Api().artifact('meeting-sum-grpo/baseline-mixed-v2r1-rollouts:v0').download(root=str(part))
+        except wandb.errors.Error as exc:
+            sys.exit(f'没有从 W&B 下载成功：{exc}')
+        (part / path.name).rename(path)
+        shutil.rmtree(part)
+    print(f'v2r1 的旧摘要：{path}')
+
+
+what = dict(data=data, model=model, rollouts=rollouts).get(' '.join(sys.argv[1:]) or 'data')
+if not what:
+    sys.exit(__doc__)
 try:
-    main()
-except (BotoCoreError, ClientError, RuntimeError, ValueError) as exc:
+    what()
+except (BotoCoreError, ClientError, RuntimeError, ValueError, OSError) as exc:
     sys.exit(f'没有成功：{exc}')

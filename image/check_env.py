@@ -72,6 +72,8 @@ if torch.cuda.is_available():
         problems.append(str(exc))
     except Exception as exc:
         problems.append(f'显卡计算出错：{type(exc).__name__}: {str(exc)[:300]}')
+elif os.system('nvidia-smi -L > /dev/null 2>&1') == 0:
+    problems.append('机器上有显卡，但 torch 用不了。多半是驱动太旧：要支持 CUDA 12.8')
 else:
     print('  没有显卡，跳过真正的计算')
 for line in problems:

@@ -1,8 +1,7 @@
 {
  "argv": [
-  "/opt/venvs/judge-sft/bin/python",
-  "-c",
-  "import sys; sys.path.append('/opt/venvs/jupyter/lib/python3.11/site-packages'); from ipykernel.kernelapp import launch_new_instance; launch_new_instance()",
+  "/usr/local/bin/train-kernel",
+  "judge-sft",
   "-f",
   "{connection_file}"
  ],

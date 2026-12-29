@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# 由 JupyterLab 启动：train-kernel <grpo 或 judge-sft> -f <连接文件>。让 notebook 直接用训练的那套环境，!python 也是它，密钥和终端里一样。
+# 内核自己要的包（ipykernel 等）来自 Jupyter 那套环境，排在搜索路径的最后面：训练环境里的包总是优先，也不用往里面装东西。
+. /opt/image/new-terminal.sh
+env=/opt/venvs/$1; shift
+export VIRTUAL_ENV=$env PATH=$env/bin:$PATH
+exec "$env/bin/python" -c "import sys; sys.path.append('/opt/venvs/jupyter/lib/python3.11/site-packages'); from ipykernel.kernelapp import launch_new_instance; launch_new_instance()" "$@"
