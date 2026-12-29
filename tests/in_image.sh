@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 在做好的镜像里检查一遍，不联网、没有显卡：环境对不对，两种训练的启动脚本是不是真的不用再装东西，RL 代码的测试过不过。
-# 打包时自动运行；自己运行：docker run --rm --network none -v "$PWD/tests:/tests:ro" <镜像> bash /tests/in_image.sh
+# 打包时自动运行；自己运行：docker run --rm --network none -e HF_TOKEN=made-up-for-the-test -v "$PWD/tests:/tests:ro" <镜像> bash /tests/in_image.sh
 set -euo pipefail
 pass() { echo "通过  $*"; }
 fail() { echo "没过  $*"; exit 1; }
@@ -22,6 +22,11 @@ cp /opt/code/judge_data/run_sft.sh /notebooks/judge_data/
 rm -rf /notebooks/judge_data
 [[ "$(bash -ic 'echo; ls /notebooks/judge_data' 2>/dev/null)" == *start_sft.sh* ]] || fail '新开的终端没有放好代码'
 pass '路径和代码：缺的会补上，改过的不动，新终端里也一样'
+[[ "$(env -u HF_TOKEN bash -ic 'echo "=$HF_TOKEN="' 2>/dev/null)" == *=made-up-for-the-test=* ]] || fail '启动时给的密钥，新终端里看不到'
+[[ "$(HF_TOKEN=mine bash -ic 'echo "=$HF_TOKEN="' 2>/dev/null)" == *=mine=* ]] || fail '终端里已经有的密钥被换掉了'
+pass '密钥：启动容器时给的，新终端里也有'
+/opt/venvs/grpo/bin/python -B /tests/train_data_check.py > /tmp/data.log 2>&1 || { tail -20 /tmp/data.log; fail 'train-data'; }
+pass "$(tail -1 /tmp/data.log)"
 
 # 从这里起装作有一块 A100
 cat > /usr/local/bin/nvidia-smi <<'X'
@@ -60,6 +65,41 @@ mkdir -p /tmp/t/baseline-mixed-v2r1 /tmp/t/裁判模型
 cp -a /opt/code/rl /tmp/t/rl
 cp /tests/v2r1_train_grpo_full.py /tmp/t/baseline-mixed-v2r1/train_grpo_full.py
 cp /opt/code/judge_data/build_judge_data.py /tmp/t/裁判模型/
+# vast.ai 的 Jupyter 方式：先用 PATH 里的第一个 pip 装一遍这些包（现在断网，真要装就会失败），再从 PATH 启动 jupyter，带口令和证书
+[[ "$(command -v pip) $(command -v jupyter)" == '/opt/venvs/jupyter/bin/pip /opt/venvs/jupyter/bin/jupyter' ]] || fail 'PATH 里最前面的不是 Jupyter 那套环境'
+said=$(pip install jupyter tornado notebook jupyterlab bash_kernel ipython ipywidgets jupyter_http_over_ws widgetsnbextension 2>&1) || { tail -5 <<< "$said"; fail 'vast.ai 开机时还得装东西'; }
+[[ "$said" != *Installing* ]] || { echo "$said"; fail 'vast.ai 开机时还会装东西'; }
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test -days 2 -keyout /tmp/key.pem -out /tmp/cert.pem 2> /dev/null
+ask() { curl -sk -o /tmp/answer -w '%{http_code}' "$@"; }
+for kind in notebook lab; do
+  JUPYTER_TOKEN=made-up-token jupyter $kind --allow-root --ip=0.0.0.0 --port=8080 --no-browser --certfile=/tmp/cert.pem --keyfile=/tmp/key.pem > /tmp/jupyter.log 2>&1 &
+  for _ in $(seq 60); do ask https://127.0.0.1:8080/api > /dev/null && break; sleep 1; done
+  codes="$(ask https://127.0.0.1:8080/api/status) $(ask -H 'Authorization: token made-up-token' https://127.0.0.1:8080/api/status) $(ask -X POST -H 'Authorization: token made-up-token' https://127.0.0.1:8080/api/terminals)"
+  terminal=$(cat /tmp/answer)
+  kill $! 2>/dev/null || true; wait $! 2>/dev/null || true
+  [[ "$codes $terminal" == '403 200 200 '*name* ]] || { echo "$codes $terminal"; tail -20 /tmp/jupyter.log; fail "jupyter $kind 带口令和证书"; }
+  pass "jupyter $kind 带证书：没有口令进不去，有口令能进，能开终端"
+done
+JUPYTER_TOKEN= JUPYTER_PORT=9999 train-jupyter > /tmp/jupyter.log 2>&1 &
+for _ in $(seq 60); do ask http://127.0.0.1:9999/api > /dev/null && break; sleep 1; done
+token=$(grep -m 1 -oE 'token=[0-9a-f]{40}' /tmp/jupyter.log) || { cat /tmp/jupyter.log; fail 'train-jupyter 没有给出口令'; }
+codes="$(ask http://127.0.0.1:9999/api/status) $(ask "http://127.0.0.1:9999/api/status?$token")"
+kill $! 2>/dev/null || true; wait $! 2>/dev/null || true
+[[ "$codes" == '403 200' ]] || { echo "$codes"; tail -20 /tmp/jupyter.log; fail 'train-jupyter'; }
+pass 'train-jupyter：自己开 JupyterLab，随机口令'
+/opt/venvs/jupyter/bin/python - <<'X' || fail '在 notebook 里用训练环境'
+import nbclient, nbformat
+for kernel, want in (('grpo', '2.10.0+cu128 0.6.1 /opt/venvs/grpo'), ('judge-sft', '2.10.0+cu128 0.6.0 /opt/venvs/judge-sft'), ('python3', None)):
+    code = "import torch, sys; from importlib.metadata import version; print(torch.__version__, version('fla-core'), sys.prefix)" if want else 'print(1 + 1)'
+    book = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell(code)])
+    nbclient.NotebookClient(book, kernel_name=kernel, timeout=180).execute()
+    text = ''.join(o.get('text', '') for o in book.cells[0].outputs if o.get('name') == 'stdout').strip()
+    print('      notebook 内核', kernel, '->', text)
+    assert text == (want or '2'), text
+X
+pass '在 notebook 里能用两套训练环境'
+train-check --env > /tmp/check.log || { cat /tmp/check.log; fail '装完 Jupyter 以后训练环境变了'; }
+pass '训练环境没有被动过'
 cd /tmp/t/rl
 export PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2
 bad=0
