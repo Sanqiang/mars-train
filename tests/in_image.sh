@@ -49,7 +49,7 @@ for command in "lab --ServerApp.trust_xheaders=True --ServerApp.disable_check_xs
                "notebook --NotebookApp.trust_xheaders=True --NotebookApp.disable_check_xsrf=False --NotebookApp.allow_remote_access=True --NotebookApp.allow_origin=*"; do
   set -f; jupyter $command --allow-root --ip=0.0.0.0 --no-browser > /tmp/jupyter.log 2>&1 & set +f
   for _ in $(seq 60); do answer=$(curl -fs http://127.0.0.1:8888/api) && break; sleep 1; done
-  kill $!; wait $! 2>/dev/null || true
+  kill $! 2>/dev/null || true; wait $! 2>/dev/null || true
   [[ "${answer:-}" == *version* ]] || { tail -20 /tmp/jupyter.log; fail "jupyter ${command%% *} 没有起来"; }
   pass "jupyter ${command%% *}：$answer"
   answer=
@@ -62,14 +62,16 @@ cp /tests/v2r1_train_grpo_full.py /tmp/t/baseline-mixed-v2r1/train_grpo_full.py
 cp /opt/code/judge_data/build_judge_data.py /tmp/t/裁判模型/
 cd /tmp/t/rl
 export PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2
-for test in tests/test_*.py; do
+bad=0
+for test in tests/test_*.py; do  # 全部跑完再说，一次就能看到所有问题
   began=$SECONDS
-  /opt/venvs/grpo/bin/python "$test" > /tmp/test.log 2>&1 || { tail -40 /tmp/test.log; fail "$test"; }
-  ! grep -q '^FAIL' /tmp/test.log || { grep '^FAIL' /tmp/test.log; fail "$test"; }
-  pass "$test（$((SECONDS - began)) 秒）"
+  if /opt/venvs/grpo/bin/python "$test" > /tmp/test.log 2>&1 && ! grep -q '^FAIL' /tmp/test.log; then pass "$test（$((SECONDS - began)) 秒）"
+  else bad=1; echo "没过  $test"; grep '^FAIL' /tmp/test.log | cut -c1-300 | head -30; tail -8 /tmp/test.log | cut -c1-300; fi
 done
 began=$SECONDS
 /opt/venvs/grpo/bin/python tests/rehearse_online.py --learn grpo > /tmp/test.log 2>&1 || { tail -40 /tmp/test.log; fail '用很小的假模型从头训练一遍'; }
 tail -3 /tmp/test.log | cut -c1-200 | sed 's/^/      /'
+grep -qE '^grpo +[0-9.]+ -> [0-9.]+ ' /tmp/test.log || { tail -40 /tmp/test.log; fail '用很小的假模型从头训练一遍'; }  # 练坏了它也不报错，要看有没有这一行成绩
 pass "train_rl.py 用很小的假模型从头训练一遍（$((SECONDS - began)) 秒）"
+(( bad == 0 )) || fail '有测试没过，见上'
 echo '全部通过'
