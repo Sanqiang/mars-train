@@ -11,6 +11,9 @@ one=$(du -sm /opt/venvs/grpo | cut -f1) both=$(du -smc /opt/venvs/grpo /opt/venv
 echo "      一套 $one MB，两套一起 $both MB"
 (( both < one * 13 / 10 )) || fail '两套环境没有共用文件，镜像会大一倍'
 
+for env in grpo judge-sft; do /opt/venvs/$env/bin/python -B /tests/gpu_code.py || fail "$env 里编译好的程序少了一种显卡的代码"; done
+pass '编译好的显卡程序，A100 和 RTX PRO 6000 都能用'
+
 [[ -x /tmp/mixed-grpo/bin/uv && -x /tmp/judge-sft/bin/uv && -f /notebooks/judge_data/start_sft.sh && -f /notebooks/rl/meeting/run_rl.sh ]] || fail '路径或代码没放好'
 echo mine > /notebooks/judge_data/run_sft.sh
 rm -rf /notebooks/rl /tmp/judge-sft
@@ -29,15 +32,19 @@ pass '密钥：启动容器时给的，新终端里也有'
 [[ "$(train-data < /dev/null 2>&1)" == *'缺少 B2_BUCKET'* ]] || fail 'train-data 这个命令起不来'
 /opt/venvs/grpo/bin/python -B /tests/train_data_check.py > /tmp/data.log 2>&1 || { tail -20 /tmp/data.log; fail 'train-data'; }
 pass "$(tail -1 /tmp/data.log)"
+mkdir -p /tmp/p/checkpoints/run/step_20 /tmp/p/checkpoints/run/step_40; echo '{"20": 0.8, "40": 0.7}' > /tmp/p/checkpoints/run/rewards.json
+for step in 20 40; do for file in config.json model.safetensors trainer_state.pt; do echo $step > /tmp/p/checkpoints/run/step_$step/$file; done; done
+RL_STORAGE=/tmp/p train-pack run > /dev/null && [[ "$(tar tf /tmp/p/run-step_20.tar | sort | tr '\n' ' ')" == 'run-step_20/ run-step_20/config.json run-step_20/model.safetensors ' ]] || fail 'train-pack'
+pass 'train-pack：分数最高的一步打成一个文件'
 
 # 从这里起装作有一块 A100
 cat > /usr/local/bin/nvidia-smi <<'X'
 #!/usr/bin/env bash
+card='NVIDIA A100-SXM4-80GB' size=81920
 case "$*" in
-  *driver_version*) echo 'NVIDIA A100-SXM4-80GB, 81920 MiB, 580.00' ;;
-  *memory.total*nounits*) echo 'NVIDIA A100-SXM4-80GB, 81920' ;;
-  *memory.total*) echo 'NVIDIA A100-SXM4-80GB, 81920 MiB' ;;
-  *utilization.gpu*) echo 'NVIDIA A100-SXM4-80GB, 0 %, 4 MiB' ;;
+  *driver_version*) echo "0, $card, $size MiB, 4 MiB, 580.00" ;;
+  *memory.total*nounits*) echo "$card, $size" ;;
+  *utilization.gpu*) echo "$card, 0 %, 4 MiB" ;;
   *memory.used*) echo 0 ;;
 esac
 X
@@ -47,12 +54,19 @@ said=$(bash /notebooks/judge_data/setup_sft.sh) || { echo "$said"; fail '裁判 
 echo "$said" | sed 's/^/      /'
 [[ "$said" == *'all there already'*ready ]] || fail '裁判 SFT 的准备脚本想再装东西'
 pass '裁判 SFT：准备脚本断网也能走完'
-said=$(cd /notebooks/rl/meeting && bash -euo pipefail -c 'source ./start_common.sh; need_a100; python_environment; echo "$(command -v python) $(python -c "import torch, fla, causal_conv1d; print(torch.__version__)")"') || { echo "$said"; fail 'GRPO 的准备脚本'; }
+said=$(cd /notebooks/rl/meeting && bash -euo pipefail -c 'source ./start_common.sh; need_card; python_environment; echo "$(command -v python) $(python -c "import torch, fla, causal_conv1d; print(torch.__version__)")"') || { echo "$said"; fail 'GRPO 的准备脚本'; }
 echo "$said" | sed 's/^/      /'
 [[ "$said" == */opt/venvs/grpo/bin/python\ 2.10.0* ]] || fail 'GRPO 用的不是镜像里的环境'
-sed -i 's/A100-SXM4-80GB/A100 80GB PCIe/' /usr/local/bin/nvidia-smi
-(cd /notebooks/rl/meeting && bash -euo pipefail -c 'source ./start_common.sh; need_a100') && bash /notebooks/judge_data/setup_sft.sh > /dev/null || fail '不认 PCIe 的 A100'
 pass 'GRPO：准备脚本断网也能走完'
+accepts() { (cd /notebooks/rl/meeting && bash -euo pipefail -c 'source ./start_common.sh; need_card') > /dev/null 2>&1 && bash /notebooks/judge_data/setup_sft.sh > /dev/null 2>&1; }
+for card in 'A100 80GB PCIe:81920' 'RTX PRO 6000 Blackwell Workstation Edition:97887' 'RTX PRO 6000 Blackwell Server Edition:97887' 'RTX PRO 6000 Blackwell Max-Q Workstation Edition:97887'; do
+  sed -i "s/^card=.*/card='NVIDIA ${card%:*}' size=${card#*:}/" /usr/local/bin/nvidia-smi
+  accepts || fail "不认这种显卡：$card"
+done
+pass '两种显卡都认：A100 80GB 和 RTX PRO 6000'
+sed -i "s/^card=.*/card='NVIDIA A100-PCIE-40GB' size=40960/" /usr/local/bin/nvidia-smi
+! accepts || fail '40 GB 的 A100 也放行了'
+sed -i "s/^card=.*/card='NVIDIA RTX PRO 6000 Blackwell Workstation Edition' size=97887/" /usr/local/bin/nvidia-smi
 # 看护脚本：失败两次以后不再自己启动；但那是上次开机时记的，就重新数
 mkdir -p /tmp/w; echo '[job] 1 2 3 NEED_HUMAN x' > /tmp/w/sft.log; echo 2 > /tmp/w/tries; echo 'echo started' > /tmp/w/start.sh
 watch() { WATCH_DIR=/tmp/w WATCH_OUT=/tmp/w/out WATCH_TRIES=/tmp/w/tries WATCH_DRIVER='^nobody$' WATCH_START=/tmp/w/start.sh bash /notebooks/judge_data/watch_sft.sh | tail -1; }
