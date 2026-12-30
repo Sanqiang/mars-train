@@ -3,6 +3,7 @@
 #   train-check          全部
 #   train-check --env    只查镜像本身（打包时用：那台机器没有显卡也没有数据）
 set -uo pipefail
+train-prepare -q
 bad=0
 for env in grpo judge-sft; do
   echo "== 环境 $env"

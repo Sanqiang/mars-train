@@ -3,11 +3,13 @@
 # 可以反复运行：已经有的文件一个都不动。
 #   /tmp/mixed-grpo、/tmp/judge-sft   两套装好的 Python 环境（指向镜像里的 /opt/venvs），启动脚本看到就不再安装
 #   /notebooks/judge_data、rl 等       训练代码，没有才从镜像里复制
+# 显卡是 RTX PRO 6000 的话，还要把两套环境里的 Triton 换成更新的版本（安装包在镜像里，不联网）：只换一次，然后把显卡的名字记在 /opt/venvs/.card。
 # 参数 -q：只在有事时出声。
 set -uo pipefail
 quiet=${1:-}
 say() { [[ "$quiet" == -q ]] || echo "$*"; }
 CODE=${TRAIN_CODE:-/opt/code} VENVS=${TRAIN_VENVS:-/opt/venvs} NOTEBOOKS=${TRAIN_NOTEBOOKS:-/notebooks} STORAGE=${TRAIN_STORAGE:-/storage} TMP=${TRAIN_TMP:-/tmp}
+NEWER=${TRAIN_NEWER:-/opt/blackwell}
 
 mkdir -p "$NOTEBOOKS" "$STORAGE" "$TMP" 2>/dev/null
 exec 9> "$TMP/.train-prepare.lock" && flock 9  # 两个终端同时打开时，一个一个来
@@ -16,6 +18,19 @@ for pair in mixed-grpo:grpo judge-sft:judge-sft; do
   link=$TMP/${pair%%:*} env=$VENVS/${pair##*:}
   [[ -e "$link" ]] || ln -sfn "$env" "$link"
 done
+
+if [[ -d "$NEWER" && ! -e "$VENVS/.card" ]]; then
+  card=$(timeout 20 nvidia-smi -i "${CUDA_VISIBLE_DEVICES:-0}" --query-gpu=name --format=csv,noheader 2>/dev/null) || card=
+  if [[ "$card" == *'RTX PRO'* ]]; then
+    for env in grpo judge-sft; do
+      wheel=$(compgen -G "$NEWER/$env/triton-*.whl") version=$(sed 's/.*triton-\([0-9.]*\)-.*/\1/' <<< "$wheel")
+      compgen -G "$VENVS/$env/lib/python3*/site-packages/triton-$version.dist-info" > /dev/null && continue
+      echo "这种显卡（${card%%$'\n'*}）要用更新的 Triton：给环境 $env 换上 $version，要几十秒"
+      uv pip install -q --python "$VENVS/$env/bin/python" --offline --no-cache --no-deps "$wheel" || { echo "没能给环境 $env 换上 Triton $version" >&2; card=; }
+    done
+  fi
+  [[ -z "$card" ]] || echo "$card" > "$VENVS/.card"
+fi
 
 for path in "$CODE"/*; do
   name=${path##*/} there=$NOTEBOOKS/${path##*/}
