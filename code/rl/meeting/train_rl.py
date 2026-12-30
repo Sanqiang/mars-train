@@ -743,22 +743,25 @@ def step_zero_done(root, run_id):
     return sent.exists() or sent.with_suffix('.json').exists()
 
 
+VALIDATION_TRIES = 4  # on an RTX PRO 6000 it ended with "illegal memory access" twice in 20 steps (2026-12-29), and the next try went well both times
+
+
 def run_validation_process(model_dir, progress, validation, env):
     """The validation runs in a process of its own. One that dies (out of memory next to the training, a fault of
-    the GPU driver) is started once more after a minute: it goes on from its scores file, so only what is missing
-    is paid again. A second failure is raised, as the first one was before."""
+    the GPU driver) is started again after a minute, VALIDATION_TRIES times in all: it goes on from its scores file, so
+    only what is missing is paid again. The last failure is raised, which ends the training."""
     import subprocess, sys
     command = [sys.executable, '-u', str(Path(__file__).resolve()), '--b2-validate', str(model_dir), str(progress)]
     data = json.dumps(validation, ensure_ascii=False).encode()
-    try:
-        subprocess.run(command, input=data, env=env, check=True)
-    except subprocess.CalledProcessError as exc:
-        if STOPPING.is_set():  # the training is ending anyway
-            raise
-        print(f'[Validation] the validation process ended with code {exc.returncode}, one more try in 60s', flush=True)
-        if STOPPING.wait(60):
-            raise
-        subprocess.run(command, input=data, env=env, check=True)
+    for left in reversed(range(VALIDATION_TRIES)):
+        try:
+            return subprocess.run(command, input=data, env=env, check=True)
+        except subprocess.CalledProcessError as exc:
+            if not left or STOPPING.is_set():  # when it is stopping, the training is ending anyway
+                raise
+            print(f'[Validation] the validation process ended with code {exc.returncode}, another try in 60s ({left} left)', flush=True)
+            if STOPPING.wait(60):
+                raise
 
 
 def score_step_zero(root, run_id, validation):

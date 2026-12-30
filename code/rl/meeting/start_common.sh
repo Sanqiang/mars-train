@@ -54,18 +54,33 @@ hand_over_keys() {
 
 python_environment() {
   stamp 'python environment'
-  local V=/tmp/mixed-grpo
+  local V=/tmp/mixed-grpo triton=3.6.0 wheel  # as in the finished runs, on the A100
+  [[ "$(card name)" != *'RTX PRO'* ]] || triton=3.9.0  # 3.6.0 is too old for a Blackwell card, see kernel_check.py
   if [[ ! -x "$V/bin/uv" ]]; then
     python3 -m venv "$V"
     "$V/bin/python" -m pip install -q uv
   fi
   source "$V/bin/activate"
-  if ! python -c 'from importlib.metadata import version; assert all(version(p)==v for p,v in [s.strip().split("==") for s in open("mixed_requirements.txt") if s.strip()])' 2>/dev/null; then
+  if ! python -c 'from importlib.metadata import version; assert all(version(p)==v for p,v in [s.strip().split("==") for s in open("mixed_requirements.txt") if s.strip()] if p != "triton")' 2>/dev/null; then
     uv pip install -r mixed_requirements.txt
+  fi
+  if ! python -c 'import sys; from importlib.metadata import version; assert version("triton") == sys.argv[1]' "$triton" 2>/dev/null; then
+    wheel=$(compgen -G "/opt/blackwell/*/triton-$triton-*.whl") || wheel="triton==$triton"  # the Docker image has it on its disk
+    uv pip install --no-deps "$wheel"
   fi
   if ! python -c 'import torch,causal_conv1d' 2>/dev/null; then
     MAX_JOBS=3 TORCH_CUDA_ARCH_LIST='8.0;12.0' python -m pip install --no-build-isolation --no-deps causal-conv1d==1.7.0
   fi
+}
+
+# right_kernels <folder of a model> <training|writing> ...: does this card compute the linear attention of the model right? Only asked on a Blackwell card,
+# once per card and driver: there the programs are compiled by a Triton that the finished runs did not have.
+right_kernels() {
+  [[ "$(card name)" == *'RTX PRO'* ]] || return 0
+  stamp "the linear attention of $(basename "$1") on this card (some minutes the first time)"
+  python kernel_check.py "$@" --once < /dev/null && return
+  [[ $? == 3 ]] || echo 'Stopped. The check of the linear attention did not finish, see above. Start again; if it happens again, take another machine.' >&2
+  exit 3
 }
 
 # local_model <name on Hugging Face> [<fixed version>]: puts the folder of the model into LOCAL_MODEL. It is taken from the storage if it is there, else it
@@ -93,6 +108,7 @@ settings_for_the_trainer() {
   export GRPO_JUDGE_CONCURRENCY="${GRPO_JUDGE_CONCURRENCY:-64}" GRPO_VALIDATION_JUDGE_CONCURRENCY="${GRPO_VALIDATION_JUDGE_CONCURRENCY:-64}"
   export GRPO_LUNA_TIMEOUT="${GRPO_LUNA_TIMEOUT:-900}" GRPO_REWARD_RECALL="${GRPO_REWARD_RECALL:-0.5}"
   export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
+  export TRITON_DEFAULT_FP_FUSION=1  # what it does anyway. Triton 3.9 warns when this is not said
 }
 
 # key_facts <run>: the key-fact lists of v2r1, copied once, so that every method is scored against the same lists and none changes another run's.

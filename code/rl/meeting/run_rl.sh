@@ -59,6 +59,7 @@ else
   echo "[B2] no copy: the checkpoints are only in $RL_STORAGE (RL_B2=1 makes one)"
 fi
 student_model
+right_kernels "$STUDENT_MODEL_PATH" training writing
 settings_for_the_trainer
 if [[ "${2:-}" == --check ]]; then
   OPENAI_API_KEY="${OPENAI_API_KEY:-none}" python - <<'PY'

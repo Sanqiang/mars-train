@@ -124,6 +124,7 @@ run="baseline-mixed-$DISTILL_ALGO${RL_RUN_SUFFIX:-}"
 key_facts "$run"
 python_environment
 student_model
+right_kernels "$STUDENT_MODEL_PATH" training writing
 teacher_model() {  # <folder or name>: puts the folder into LOCAL_MODEL. Fixed versions: a run only goes on with the teacher it was started with
   LOCAL_MODEL="$1"
   [[ ! -s "$1/config.json" ]] || return 0
@@ -137,11 +138,13 @@ teacher_model() {  # <folder or name>: puts the folder into LOCAL_MODEL. Fixed v
 if [[ -n "${OPD_TEACHERS:-}" ]]; then
   while IFS= read -r name; do
     teacher_model "$name"
+    right_kernels "$LOCAL_MODEL" writing
     OPD_TEACHERS=$(python -c 'import json, sys; t, a, b = json.loads(sys.argv[1]), *sys.argv[2:]; print(json.dumps({(b if k == a else k): (b if v == a else v) for k, v in t.items()}))' \
       "$OPD_TEACHERS" "$name" "$LOCAL_MODEL")
   done < <(python -c 'import json, sys; t = json.loads(sys.argv[1]); print("\n".join(sorted({v if isinstance(v, str) else k for k, v in t.items()} - {"base"})))' "$OPD_TEACHERS")
 elif [[ -n "${OPD_TEACHER:-}" ]]; then
   teacher_model "$OPD_TEACHER"
+  right_kernels "$LOCAL_MODEL" writing
   OPD_TEACHER="$LOCAL_MODEL"
 fi
 if [[ -n "${OPD_TEACHER_BITS:-}" ]] && ! python -c 'import accelerate' 2>/dev/null; then

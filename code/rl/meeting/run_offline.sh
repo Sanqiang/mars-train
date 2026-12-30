@@ -95,6 +95,7 @@ stamp 'training data'
 python3 offline_data.py
 python_environment
 student_model
+right_kernels "$STUDENT_MODEL_PATH" training writing
 settings_for_the_trainer
 if [[ "${2:-}" == --check ]]; then
   python - "$method" <<'PY'
