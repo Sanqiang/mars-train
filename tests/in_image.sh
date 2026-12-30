@@ -68,12 +68,24 @@ show 'RTX PRO 6000 Blackwell Server Edition' 97887
 for env in grpo judge-sft; do uv venv -q --offline --python /usr/local/bin/python3 /tmp/v/$env; done
 said=$(TRAIN_VENVS=/tmp/v train-prepare -q 2>&1); echo "$said" | sed 's/^/      /'
 [[ $(wc -l <<< "$said") == 2 && "$(triton /tmp/v)" == 'grpo 3.9.0 judge-sft 3.8.0' && -z "$(TRAIN_VENVS=/tmp/v train-prepare)" ]] || fail "开机时没有换好 Triton：$(triton /tmp/v)"
+broken() { rm -rf "$1"/triton/runtime "$1"/triton-*.dist-info/{INSTALLER,direct_url.json,uv_cache.json}; }  # 装到一半被打断的样子
+site=lib/python3.11/site-packages
+broken /tmp/v/grpo/$site; rm /tmp/v/.card
+said=$(TRAIN_VENVS=/tmp/v train-prepare -q 2>&1)
+[[ $(wc -l <<< "$said") == 1 && -d /tmp/v/grpo/$site/triton/runtime && -e /tmp/v/.card ]] || { echo "$said"; fail '装到一半被打断，下次开机没有修好'; }
 rm -r /tmp/v /opt/venvs/.card
 began=$SECONDS
 said=$(bash /notebooks/judge_data/setup_sft.sh 2>&1; cd /notebooks/rl/meeting; bash -euo pipefail -c 'source ./start_common.sh; need_card; python_environment' 2>&1) || { echo "$said"; fail '启动脚本没能换上更新的 Triton'; }
 echo "$said" | sed 's/^/      /'
 [[ "$said" == *'all there already'*ready* && "$(triton)" == 'grpo 3.9.0 judge-sft 3.8.0' ]] || fail "启动脚本没有换好 Triton：$(triton)"
-[[ -z "$(train-prepare)" && "$(cat /opt/venvs/.card)" == *'RTX PRO 6000'* ]] || fail '已经换好了，还想再换'
+[[ -z "$(train-prepare 2>&1)" && "$(cat /opt/venvs/.card)" == *'RTX PRO 6000'* ]] || fail '已经换好了，还想再换'
+broken /opt/venvs/grpo/$site
+said=$(cd /notebooks/rl/meeting; bash -euo pipefail -c 'source ./start_common.sh; need_card; python_environment' 2>&1) && [[ -d /opt/venvs/grpo/$site/triton/runtime && "$(triton)" == 'grpo 3.9.0 judge-sft 3.8.0' ]] ||
+  { echo "$said"; fail '装到一半被打断，启动脚本没有修好'; }
+cp -r /notebooks/rl /tmp/rl.new; grep -rl blackwell /notebooks/rl | xargs sed -i 's/blackwell/old/g'
+[[ "$(train-prepare -q 2>&1)" == *旧镜像留下的代码* ]] || fail '旧镜像留下的代码，没有提醒'
+rm -r /notebooks/rl; mv /tmp/rl.new /notebooks/rl
+[[ -z "$(train-prepare 2>&1)" ]] || fail '代码是新的，却还在提醒'
 pass "RTX PRO 6000：断网也能换上更新的 Triton（$((SECONDS - began)) 秒）"
 # 没有显卡也能让 Triton 为它编译：看看换上的版本能不能编译每个计算核心，这块显卡放不放得下
 began=$SECONDS jobs=

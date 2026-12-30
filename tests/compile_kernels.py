@@ -70,11 +70,11 @@ def training(heads):
 
 @torch.no_grad()
 def writing(heads):
-    """写摘要时用的：读一段、接着读、一次写一个词。"""
+    """写摘要时用的：读一段、接着读、一次写一个词。还有老师给摘要打分时用的：只读，不留状态。对 Triton 来说，要不要状态是不同的程序。"""
     from fla.ops.gated_delta_rule import chunk_gated_delta_rule, fused_recurrent_gated_delta_rule
     state = torch.zeros(2, heads, DIM, DIM)
-    for start in None, state:
-        chunk_gated_delta_rule(**numbers(2, 300, heads), initial_state=start, output_final_state=True, use_qk_l2norm_in_kernel=True)
+    for start, keep in (None, False), (None, True), (state, True):
+        chunk_gated_delta_rule(**numbers(2, 300, heads), initial_state=start, output_final_state=keep, use_qk_l2norm_in_kernel=True)
     fused_recurrent_gated_delta_rule(**numbers(2, 1, heads), initial_state=state, output_final_state=True, use_qk_l2norm_in_kernel=True)
 
 
