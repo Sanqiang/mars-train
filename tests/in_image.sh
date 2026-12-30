@@ -37,11 +37,12 @@ for step in 20 40; do for file in config.json model.safetensors trainer_state.pt
 RL_STORAGE=/tmp/p train-pack run > /dev/null && [[ "$(tar tf /tmp/p/run-step_20.tar | sort | tr '\n' ' ')" == 'run-step_20/ run-step_20/config.json run-step_20/model.safetensors ' ]] || fail 'train-pack'
 pass 'train-pack：分数最高的一步打成一个文件'
 
-# 从这里起装作有一块 A100
+# 从这里起装作有显卡，先是一块 A100
 cat > /usr/local/bin/nvidia-smi <<'X'
 #!/usr/bin/env bash
 card='NVIDIA A100-SXM4-80GB' size=81920
 case "$*" in
+  *query-gpu=name\ *) echo "$card" ;;
   *driver_version*) echo "0, $card, $size MiB, 4 MiB, 580.00" ;;
   *memory.total*nounits*) echo "$card, $size" ;;
   *utilization.gpu*) echo "$card, 0 %, 4 MiB" ;;
@@ -49,6 +50,9 @@ case "$*" in
 esac
 X
 chmod +x /usr/local/bin/nvidia-smi
+show() { sed -i "s/^card=.*/card='NVIDIA $1' size=$2/" /usr/local/bin/nvidia-smi; }  # 换一种显卡
+triton() { for env in grpo judge-sft; do echo "$env $(ls -d "${1:-/opt/venvs}"/$env/lib/python3.11/site-packages/triton-*.dist-info | sed 's/.*triton-//; s/.dist-info//' | tr '\n' ' ')"; done | xargs; }
+[[ -z "$(train-prepare)" && "$(triton)" == 'grpo 3.6.0 judge-sft 3.6.0' && "$(cat /opt/venvs/.card)" == *A100* ]] || fail 'A100 上应该什么都不换'
 mkdir -p /tmp/models/Qwen3.8-27B && touch /tmp/models/Qwen3.8-27B/.complete
 said=$(bash /notebooks/judge_data/setup_sft.sh) || { echo "$said"; fail '裁判 SFT 的准备脚本'; }
 echo "$said" | sed 's/^/      /'
@@ -58,15 +62,39 @@ said=$(cd /notebooks/rl/meeting && bash -euo pipefail -c 'source ./start_common.
 echo "$said" | sed 's/^/      /'
 [[ "$said" == */opt/venvs/grpo/bin/python\ 2.10.0* ]] || fail 'GRPO 用的不是镜像里的环境'
 pass 'GRPO：准备脚本断网也能走完'
+
+# 换成 RTX PRO 6000：要换上更新的 Triton。开机时会自动换，先在两套空的环境上试；启动脚本自己也会换，在真的环境上试
+show 'RTX PRO 6000 Blackwell Server Edition' 97887
+for env in grpo judge-sft; do uv venv -q --offline --python /usr/local/bin/python3 /tmp/v/$env; done
+said=$(TRAIN_VENVS=/tmp/v train-prepare -q 2>&1); echo "$said" | sed 's/^/      /'
+[[ $(wc -l <<< "$said") == 2 && "$(triton /tmp/v)" == 'grpo 3.9.0 judge-sft 3.8.0' && -z "$(TRAIN_VENVS=/tmp/v train-prepare)" ]] || fail "开机时没有换好 Triton：$(triton /tmp/v)"
+rm -r /tmp/v /opt/venvs/.card
+began=$SECONDS
+said=$(bash /notebooks/judge_data/setup_sft.sh 2>&1; cd /notebooks/rl/meeting; bash -euo pipefail -c 'source ./start_common.sh; need_card; python_environment' 2>&1) || { echo "$said"; fail '启动脚本没能换上更新的 Triton'; }
+echo "$said" | sed 's/^/      /'
+[[ "$said" == *'all there already'*ready* && "$(triton)" == 'grpo 3.9.0 judge-sft 3.8.0' ]] || fail "启动脚本没有换好 Triton：$(triton)"
+[[ -z "$(train-prepare)" && "$(cat /opt/venvs/.card)" == *'RTX PRO 6000'* ]] || fail '已经换好了，还想再换'
+pass "RTX PRO 6000：断网也能换上更新的 Triton（$((SECONDS - began)) 秒）"
+# 没有显卡也能让 Triton 为它编译：看看换上的版本能不能编译每个计算核心，这块显卡放不放得下
+began=$SECONDS jobs=
+for what in grpo judge-sft vllm; do
+  /opt/venvs/${what/vllm/judge-sft}/bin/python -B /tests/compile_kernels.py $what > /tmp/compile-$what.log 2>&1 & jobs+=" $!:$what"
+done
+for job in $jobs; do
+  wait ${job%:*} || { tail -40 /tmp/compile-${job#*:}.log; fail "为 RTX PRO 6000 编译计算核心：${job#*:}"; }
+  tail -1 /tmp/compile-${job#*:}.log | sed 's/^/      /'
+done
+pass "训练和验证用到的计算核心，都能为 RTX PRO 6000 编译（$((SECONDS - began)) 秒）"
+
 accepts() { (cd /notebooks/rl/meeting && bash -euo pipefail -c 'source ./start_common.sh; need_card') > /dev/null 2>&1 && bash /notebooks/judge_data/setup_sft.sh > /dev/null 2>&1; }
-for card in 'A100 80GB PCIe:81920' 'RTX PRO 6000 Blackwell Workstation Edition:97887' 'RTX PRO 6000 Blackwell Server Edition:97887' 'RTX PRO 6000 Blackwell Max-Q Workstation Edition:97887'; do
-  sed -i "s/^card=.*/card='NVIDIA ${card%:*}' size=${card#*:}/" /usr/local/bin/nvidia-smi
+for card in 'RTX PRO 6000 Blackwell Workstation Edition:97887' 'RTX PRO 6000 Blackwell Server Edition:97887' 'RTX PRO 6000 Blackwell Max-Q Workstation Edition:97887'; do
+  show "${card%:*}" "${card#*:}"
   accepts || fail "不认这种显卡：$card"
 done
-pass '两种显卡都认：A100 80GB 和 RTX PRO 6000'
-sed -i "s/^card=.*/card='NVIDIA A100-PCIE-40GB' size=40960/" /usr/local/bin/nvidia-smi
+pass '几种 RTX PRO 6000 都认'
+show A100-PCIE-40GB 40960
 ! accepts || fail '40 GB 的 A100 也放行了'
-sed -i "s/^card=.*/card='NVIDIA RTX PRO 6000 Blackwell Workstation Edition' size=97887/" /usr/local/bin/nvidia-smi
+show 'RTX PRO 6000 Blackwell Workstation Edition' 97887
 # 看护脚本：失败两次以后不再自己启动；但那是上次开机时记的，就重新数
 mkdir -p /tmp/w; echo '[job] 1 2 3 NEED_HUMAN x' > /tmp/w/sft.log; echo 2 > /tmp/w/tries; echo 'echo started' > /tmp/w/start.sh
 watch() { WATCH_DIR=/tmp/w WATCH_OUT=/tmp/w/out WATCH_TRIES=/tmp/w/tries WATCH_DRIVER='^nobody$' WATCH_START=/tmp/w/start.sh bash /notebooks/judge_data/watch_sft.sh | tail -1; }
