@@ -34,6 +34,7 @@
 | 显卡 | 1 块 A100 80GB（SXM4、PCIE 都行）或 RTX PRO 6000 |
 | CUDA | 12.8 或更新 |
 | 内存 | 90 GB 以上 |
+| 硬盘速度 | 1000 MB/s 以上。慢的机械硬盘存断点时会卡住 |
 | Max Duration（最长能租多久） | 3 天以上。到期会停机，再过 48 小时可能被删 |
 | 流量价：鼠标停在价格上，看 Internet | 越低越好。有的每 TB $3，有的 $50 |
 | 地点 | 训练 GRPO 要选 [OpenAI 开放的国家](https://developers.openai.com/api/docs/supported-countries)，不然裁判 Luna 会拒绝（错误 403） |
@@ -47,7 +48,7 @@
 
 点机器卡片上的 **Open**，右上角 New → Terminal。代码已经在 `/notebooks` 里。
 
-1. `train-check`：看这台机器行不行，还缺什么。
+1. `train-check`：看这台机器行不行，还缺什么。RTX PRO 6000 上第一次要几分钟。
 2. `train-data`：下载 RL 训练的会议数据和关键事实清单。每台新机器做一次。
 3. 开始训练，命令见[首页的“进去以后”](../README.md#进去以后)。
 
