@@ -20,6 +20,8 @@ PYTHON = f'''#!/bin/bash
 case "$*" in
   *'import json, sys'*) exec {sys.executable} "$@" ;;
 ''' + '''  *'import accelerate'*) [[ -f "$PLACE/accelerate" ]]; exit ;;
+  *'version("triton")'*) [[ "${@: -1}" == "$(cat "$PLACE/triton" 2>/dev/null || echo 3.6.0)" ]]; exit ;;
+  *kernel_check.py*) echo "KERNELS ${*:2}"; exit "${KERNELS:-0}" ;;
   *'connect().steps()'*) [[ -z "${B2_SILENT:-}" ]] || exit 1; cat "$PLACE/b2steps" 2>/dev/null || true ;;
   *snapshot_download*) echo "LOAD ${*:3}"; mkdir -p "${@: -1}"; echo '{}' > "${@: -1}/config.json" ;;
   -\\ *|-) cat > /dev/null; echo "CHECK teacher=${OPD_TEACHER:-}" ;;
@@ -37,14 +39,15 @@ def machine(place, card='NVIDIA A100-SXM4-80GB, 81920'):
     (place / 'storage/keyfacts/baseline-mixed-v2r1/lists.jsonl').write_text('{}\n')
     ask = f'#!/bin/bash\nIFS="|" read -ra cards <<< "${{CARDS:-{card}}}"\n[[ "$*" == *memory.used* ]] && echo ${{USED:-4}} || echo "${{cards[$2]:?no such card}}"\n'
     commands = {'bin/nvidia-smi': ask, 'tmp/mixed-grpo/bin/python': PYTHON, 'bin/python3': PYTHON,
-                'tmp/mixed-grpo/bin/uv': '#!/bin/bash\necho "UV $*"\n[[ "$*" != *accelerate* ]] || touch "$PLACE/accelerate"\n'}
+                'tmp/mixed-grpo/bin/uv': '#!/bin/bash\necho "UV $*"\n[[ "$*" != *accelerate* ]] || touch "$PLACE/accelerate"\n'
+                                         '[[ ! "$*" =~ triton[=-]+([0-9.]+[0-9]) ]] || echo "${BASH_REMATCH[1]}" > "$PLACE/triton"\n'}
     for name, text in commands.items():
         (place / name).write_text(text)
         (place / name).chmod(0o755)
     (place / 'tmp/mixed-grpo/bin/activate').write_text(f'export PATH={place}/tmp/mixed-grpo/bin:$PATH\n')
     for script in MEETING.glob('*.sh'):
         text = script.read_text(encoding='utf-8')
-        for folder in ('/storage}', '/tmp/mixed', '/notebooks/'):
+        for folder in ('/storage}', '/tmp/mixed', '/notebooks/', '/opt/blackwell'):
             text = text.replace(folder, f'{place}{folder}')
         (place / 'meeting' / script.name).write_text(text, encoding='utf-8')
     return place
@@ -197,9 +200,35 @@ with tempfile.TemporaryDirectory() as t:
     # ---- the cards
     small, ada, sxm = 'NVIDIA A100-PCIE-40GB, 40960', 'NVIDIA RTX 6000 Ada Generation, 49140', 'NVIDIA A100-SXM4-80GB, 81920'
     pro = [f'NVIDIA RTX PRO 6000 Blackwell {x} Edition, 97887' for x in ('Workstation', 'Server', 'Max-Q Workstation')]
-    for card in (sxm, 'NVIDIA A100 80GB PCIe, 81920', *pro):
+    special = lambda lines: [x for x in lines if x.startswith(('UV', 'KERNELS', 'TRAINER'))]
+    student, trainer = 'KERNELS /storage/models/Qwen3.5-2B training writing --once', 'TRAINER -u train_rl.py'
+    for card in (sxm, 'NVIDIA A100 80GB PCIe, 81920'):
         code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=card)
-        check(f'accepted: {card}', code == 0 and env.get('CUDA_VISIBLE_DEVICES') == '0', lines)
+        check(f'accepted, with the packages as they are: {card}', code == 0 and env.get('CUDA_VISIBLE_DEVICES') == '0' and special(lines) == [trainer], lines)
+    for i, card in enumerate(pro):
+        code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=card)
+        newer = ['UV pip install --no-deps triton==3.9.0'] * (i == 0)
+        check(f'accepted, with {"a newer Triton" if newer else "the Triton it has got by now"} and a check of what is compiled: {card}',
+              code == 0 and env.get('CUDA_VISIBLE_DEVICES') == '0' and special(lines) == [*newer, student, trainer], lines)
+    code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=pro[1], KERNELS='3')
+    check('that check finds wrong numbers: no training', code == 3 and special(lines) == [student] and lines[-1] == student, lines)
+    code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=pro[1], KERNELS='1')
+    check('it breaks off: no training either, and it says so', code == 3 and special(lines) == [student] and 'did not finish' in lines[-1], lines)
+    code, lines, env = run(m, 'run_offline.sh dpo', **KEYS, CARDS=pro[1])
+    check('run_offline.sh asks for it too', special(lines) == [student, 'TRAINER -u train_offline.py dpo'], lines)
+    code, lines, env = run(m, 'run_distill.sh opd', **KEYS, CARDS=pro[1])
+    check('run_distill.sh also for the teacher, which only reads and writes', special(lines)
+          == [student, 'KERNELS /storage/models/Qwen3.5-9B writing --once', 'TRAINER -u train_distill.py'], lines)
+    code, lines, env = run(m, 'run_distill.sh mopd', **KEYS, CARDS=pro[1], OPD_TEACHERS=json.dumps({'AISHELL4': 'Qwen/Qwen3.5-9B', 'other': LARGE.split()[0]}))
+    check('... or for each of several teachers', code == 0 and [x.split()[1] for x in special(lines) if x.startswith('KERNELS')]
+          == ['/storage/models/Qwen3.5-2B', '/storage/models/Qwen3.5-9B', '/tmp/mixed-models/Qwen3.8-27B'], lines)
+    code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=sxm)
+    check('back on an A100: its own Triton again', code == 0 and special(lines) == ['UV pip install --no-deps triton==3.6.0', trainer], lines)
+    (m / 'opt/blackwell/grpo').mkdir(parents=True)
+    (m / 'opt/blackwell/grpo/triton-3.9.0-cp311-cp311-manylinux_2_28_x86_64.whl').touch()
+    code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=pro[0])
+    check('in the Docker image the newer one comes from its disk', code == 0
+          and special(lines) == ['UV pip install --no-deps /opt/blackwell/grpo/triton-3.9.0-cp311-cp311-manylinux_2_28_x86_64.whl', student, trainer], lines)
     for card in (small, ada, 'NVIDIA H200, 143771', 'NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 1g.24gb, 24192'):
         code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=card)
         check(f'refused: {card}', code == 3 and card in lines[0], lines)
