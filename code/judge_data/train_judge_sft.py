@@ -206,8 +206,8 @@ def kernel_check(config):
     import kernel_check as k
     c = getattr(config, 'text_config', config)
     assert c.linear_key_head_dim == c.linear_value_head_dim == k.DIM
-    if not k.check(c.linear_num_key_heads, c.linear_num_value_heads, ['training']):
-        sys.exit('the compiled linear attention computes wrong numbers on this card: nothing done')
+    if not k.right(c.linear_num_key_heads, c.linear_num_value_heads, ['training']):
+        sys.exit('nothing done')
 
 
 def probe(judge, data, valid, steps, cfg):

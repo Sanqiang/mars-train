@@ -5,7 +5,7 @@
   python kernel_check.py /tmp/mixed-models/Qwen3.5-9B writing --once   the heads are looked up in the folder of a model
 
 training     output and gradients of whole texts
-writing      without gradients: a text that is read in two parts, and single steps
+writing      without gradients: whole texts, texts that are read in two parts, and single steps
 --once       only once per card, driver and versions. The answer is kept in /tmp
 Exit code    0: right. 3: wrong numbers. Anything else: the check did not finish, which says nothing about the numbers.
 
@@ -22,7 +22,8 @@ from pathlib import Path
 DIM = 128             # numbers per key head and per value head, in all these models
 REPEATS = 5
 LIMIT = 0.03          # largest relative difference from the plain version. The compiled one computes in BF16, the plain one in FP32: 0.006 is usual
-LIMIT_REPEATS = 1e-4  # between two runs on the same input. 0 is usual
+LIMIT_REPEATS = 1e-6  # the same between two runs on the same input, only for Blackwell cards. 0 is usual: nothing in these programs is added up in a
+                      # random order. The race in that issue changed 0.05% of the numbers each time, which makes some 1e-4
 SHAPES = (1, 1000), (3, 333)                 # texts and tokens
 LARGE_SHAPES = (8, 3000), (1, 25000)         # only on Blackwell cards: the race shows when there is more to do at once than the card has units (188), in a long loop
 
@@ -63,12 +64,14 @@ def gap(results, wanted):
     return max(x if x == x else math.inf for x in each)  # what is not a number is as wrong as can be
 
 
-def check(key_heads, value_heads, what, device='cuda', shapes=None, versions=both):
+def check(key_heads, value_heads, what, device='cuda', shapes=None, versions=both, blackwell=None):
     """Prints a line for each case. True when all of them are right."""
     import torch
     answers = []
+    if blackwell is None:
+        blackwell = torch.cuda.get_device_capability()[0] >= 12
     if shapes is None:
-        shapes = SHAPES + LARGE_SHAPES * (torch.cuda.get_device_capability()[0] >= 12)
+        shapes = SHAPES + LARGE_SHAPES * blackwell
 
     def numbers(size, length):
         """Query, key, value, gate and beta, as the model makes them."""
@@ -76,13 +79,14 @@ def check(key_heads, value_heads, what, device='cuda', shapes=None, versions=bot
         return [make(key_heads, DIM), make(key_heads, DIM), make(value_heads, DIM), -torch.nn.functional.softplus(make(value_heads).float()) * 0.05,
                 make(value_heads).sigmoid()]
 
-    def once(f, inputs, pull=None, state=None):
-        """As in training, with pull (a direction for the gradients): output and gradients. As in writing, without: output and last state."""
+    def once(f, inputs, pull=None, state=None, keep=False):
+        """As in training, with pull (a direction for the gradients): output and gradients. As in writing, without: the output, with keep also the last state.
+        With and without a state are different programs for Triton: each is compiled and measured by itself."""
         xs = [x.detach().clone().requires_grad_(pull is not None) for x in inputs]
         with torch.set_grad_enabled(pull is not None):
-            out, last = f(xs[0], xs[1], xs[2], g=xs[3], beta=xs[4], initial_state=state, output_final_state=pull is None, use_qk_l2norm_in_kernel=True)[:2]
+            out, last = f(xs[0], xs[1], xs[2], g=xs[3], beta=xs[4], initial_state=state, output_final_state=keep, use_qk_l2norm_in_kernel=True)[:2]
             if pull is None:
-                return [out.float(), last.float()]
+                return [out.float(), last.float()] if keep else [out.float()]
             (out.float() * pull).sum().backward()
         return [out.detach().float(), *(x.grad.float() for x in xs)]
 
@@ -95,8 +99,9 @@ def check(key_heads, value_heads, what, device='cuda', shapes=None, versions=bot
                 first = results
             else:
                 apart = max(apart, gap(results, first))
-        answers.append(off < LIMIT and apart < LIMIT_REPEATS)
-        print(f"  {'right' if answers[-1] else 'WRONG'}  {case}: off by {off:.4f}, {REPEATS} runs differ by {apart:.6f} ({time.time() - began:.0f} s)", flush=True)
+        answers.append(off < LIMIT and (apart < LIMIT_REPEATS or not blackwell))
+        verdict, took = 'right' if answers[-1] else 'WRONG', time.time() - began
+        print(f'  {verdict}  {case}: off by {off:.4f}, {REPEATS} runs differ by {apart:.1g} ({took:.0f} s)', flush=True)
 
     torch.manual_seed(3)
     print(f'linear attention with {key_heads}/{value_heads} heads, triton {version("triton")}, fla {version("fla-core")}', flush=True)
@@ -109,16 +114,20 @@ def check(key_heads, value_heads, what, device='cuda', shapes=None, versions=bot
         for size, length in shapes:
             inputs, cut = numbers(size, length), length * 9 // 10
             before, after = [x[:, :cut] for x in inputs], [x[:, cut:] for x in inputs]
-            out, last = once(plain, inputs)
-            compare(f'{size} x {length} tokens in two parts, the second from the state of the first', lambda: once(used, after, state=once(used, before)[1]),
-                    [out[:, cut:], last])
+            out, last = once(plain, inputs, keep=True)
+            compare(f'{size} x {length} tokens, only read', lambda: once(used, inputs), [out])  # what a teacher does with a summary
+
+            def parts():
+                first, state = once(used, before, keep=True)
+                return [first, *once(used, after, state=state, keep=True)]
+            compare('... in two parts, the second from the state of the first', parts, [out[:, :cut], out[:, cut:], last])
         used, plain = versions('torch_recurrent_gated_delta_rule')
         inputs, start = numbers(64, 100), torch.randn(64, value_heads, DIM, DIM, device=device) * 0.1
 
         def steps(f):
             state, outs = start.clone(), []
             for t in range(100):
-                out, state = once(f, [x[:, t:t + 1] for x in inputs], state=state)
+                out, state = once(f, [x[:, t:t + 1] for x in inputs], state=state, keep=True)
                 outs.append(out)
             return [torch.cat(outs, 1), state]
         compare('100 single steps of 64 texts', lambda: steps(used), steps(plain))
@@ -142,6 +151,18 @@ def memory(key_heads, value_heads):
     return Path('/tmp') / re.sub(r'[^\w.]+', '-', '.kernels ' + ' '.join(parts))
 
 
+def right(key_heads, value_heads, what, once=False):
+    """check(), with a memory: wrong once is wrong for good, because a race does not show every time."""
+    kept = memory(key_heads, value_heads)
+    known = set(kept.read_text().split()) if kept.exists() else set()
+    if 'wrong' not in known and not (once and known >= {*what}):
+        known = known | {*what} if check(key_heads, value_heads, what) else {'wrong'}
+        kept.write_text(' '.join(sorted(known)))
+    if 'wrong' in known:
+        print(f'The linear attention computes wrong numbers on this card. Take another machine. (To check again: rm {kept})', file=sys.stderr, flush=True)
+    return 'wrong' not in known
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('model')
@@ -152,13 +173,7 @@ def main():
     if not found:
         print(f'{args.model} has no linear attention')
         return 0
-    kept = memory(*found)
-    known = set(kept.read_text().split()) if kept.exists() else set()
-    if 'wrong' not in known and not (args.once and known >= {*args.what}):  # wrong once is wrong for good: a race does not show every time
-        known = known | {*args.what} if check(*found, args.what) else {'wrong'}
-        kept.write_text(' '.join(sorted(known)))
-    if 'wrong' in known:
-        print(f'The linear attention computes wrong numbers on this card. Take another machine. (To check again: rm {kept})', file=sys.stderr)
+    if not right(*found, args.what, args.once):
         return 3
     print(f'linear attention with {found[0]}/{found[1]} heads: right on this card', flush=True)
     return 0

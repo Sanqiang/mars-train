@@ -40,10 +40,11 @@ else
     MAX_JOBS=8 TORCH_CUDA_ARCH_LIST='8.0;12.0' python -m pip install -q --no-build-isolation --no-deps causal-conv1d==1.7.0
   fi
 fi
-if ! python -c 'import sys; from importlib.metadata import version; assert version("triton") == sys.argv[1]' "$triton" 2>/dev/null; then
+# INSTALLER is the file that is written last: where it is missing, an installation was interrupted
+if ! python -c 'import sys; from importlib.metadata import distribution; d = distribution("triton"); assert d.version == sys.argv[1] and d.read_text("INSTALLER")' "$triton" 2>/dev/null; then
   stamp "triton $triton for this card"
   wheel=$(compgen -G "/opt/blackwell/*/triton-$triton-*.whl") || wheel="triton==$triton"  # the Docker image has it on its disk
-  uv pip install -q --no-deps "$wheel"
+  uv pip install -q --no-deps --reinstall-package triton "$wheel"
 fi
 python - <<'P'
 import importlib.metadata as m
