@@ -20,7 +20,7 @@ PYTHON = f'''#!/bin/bash
 case "$*" in
   *'import json, sys'*) exec {sys.executable} "$@" ;;
 ''' + '''  *'import accelerate'*) [[ -f "$PLACE/accelerate" ]]; exit ;;
-  *'version("triton")'*) [[ "${@: -1}" == "$(cat "$PLACE/triton" 2>/dev/null || echo 3.6.0)" ]]; exit ;;
+  *'distribution("triton")'*) [[ "${@: -1}" == "$(cat "$PLACE/triton" 2>/dev/null || echo 3.6.0)" ]]; exit ;;
   *kernel_check.py*) echo "KERNELS ${*:2}"; exit "${KERNELS:-0}" ;;
   *'connect().steps()'*) [[ -z "${B2_SILENT:-}" ]] || exit 1; cat "$PLACE/b2steps" 2>/dev/null || true ;;
   *snapshot_download*) echo "LOAD ${*:3}"; mkdir -p "${@: -1}"; echo '{}' > "${@: -1}/config.json" ;;
@@ -207,7 +207,7 @@ with tempfile.TemporaryDirectory() as t:
         check(f'accepted, with the packages as they are: {card}', code == 0 and env.get('CUDA_VISIBLE_DEVICES') == '0' and special(lines) == [trainer], lines)
     for i, card in enumerate(pro):
         code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=card)
-        newer = ['UV pip install --no-deps triton==3.9.0'] * (i == 0)
+        newer = ['UV pip install --no-deps --reinstall-package triton triton==3.9.0'] * (i == 0)
         check(f'accepted, with {"a newer Triton" if newer else "the Triton it has got by now"} and a check of what is compiled: {card}',
               code == 0 and env.get('CUDA_VISIBLE_DEVICES') == '0' and special(lines) == [*newer, student, trainer], lines)
     code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=pro[1], KERNELS='3')
@@ -223,12 +223,12 @@ with tempfile.TemporaryDirectory() as t:
     check('... or for each of several teachers', code == 0 and [x.split()[1] for x in special(lines) if x.startswith('KERNELS')]
           == ['/storage/models/Qwen3.5-2B', '/storage/models/Qwen3.5-9B', '/tmp/mixed-models/Qwen3.8-27B'], lines)
     code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=sxm)
-    check('back on an A100: its own Triton again', code == 0 and special(lines) == ['UV pip install --no-deps triton==3.6.0', trainer], lines)
+    check('back on an A100: its own Triton again', code == 0 and special(lines) == ['UV pip install --no-deps --reinstall-package triton triton==3.6.0', trainer], lines)
     (m / 'opt/blackwell/grpo').mkdir(parents=True)
     (m / 'opt/blackwell/grpo/triton-3.9.0-cp311-cp311-manylinux_2_28_x86_64.whl').touch()
     code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=pro[0])
     check('in the Docker image the newer one comes from its disk', code == 0
-          and special(lines) == ['UV pip install --no-deps /opt/blackwell/grpo/triton-3.9.0-cp311-cp311-manylinux_2_28_x86_64.whl', student, trainer], lines)
+          and special(lines) == ['UV pip install --no-deps --reinstall-package triton /opt/blackwell/grpo/triton-3.9.0-cp311-cp311-manylinux_2_28_x86_64.whl', student, trainer], lines)
     for card in (small, ada, 'NVIDIA H200, 143771', 'NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 1g.24gb, 24192'):
         code, lines, env = run(m, 'run_rl.sh gspo', **KEYS, CARDS=card)
         check(f'refused: {card}', code == 3 and card in lines[0], lines)

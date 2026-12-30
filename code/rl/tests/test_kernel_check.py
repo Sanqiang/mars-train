@@ -45,9 +45,29 @@ calls = 0
 
 
 def now_and_then(x):
+    """One number in 2,000 a little off, but only every third time: like the race of Triton 3.6.0 on a B300."""
     global calls
     calls += 1
-    return x if calls % 3 else x * 1.002
+    if calls % 3:
+        return x
+    x = x.clone()
+    x.view(-1)[::2000] += 0.01
+    return x
+
+
+def only_reading(*args, **kw):
+    """Wrong only without a start state when the last state is not asked for either: the program a teacher uses."""
+    a, b = plain(*args, **kw)
+    return a if kw.get('initial_state') is not None or kw.get('output_final_state') else a * 2, b
+
+
+def in_the_middle(*args, **kw):
+    """Wrong at a few tokens in the middle of a text, with the right state at its end."""
+    a, b = plain(*args, **kw)
+    if a.shape[1] > 30:
+        a = a.clone()
+        a[:, 20:22] *= 1.5
+    return a, b
 
 
 def one_nan(x):
@@ -60,7 +80,7 @@ k.version = lambda name: 'of this test'
 torch.manual_seed(0)
 size = k.DIM
 k.DIM, small = 8, ((1, 40), (3, 17))
-look = lambda f, what, heads=(2, 6): k.check(*heads, what, 'cpu', small, lambda name: (f, plain))
+look = lambda f, what, heads=(2, 6), blackwell=True: k.check(*heads, what, 'cpu', small, lambda name: (f, plain), blackwell)
 both = ['training', 'writing']
 for heads in (2, 2), (2, 6):
     test(f'{heads[0]}/{heads[1]} heads: the plain version agrees with itself', look(plain, both, heads))
@@ -70,8 +90,12 @@ test('gradients that are 5% too large, with the right output', not look(changed(
 test('... which writing does not need', look(changed(lambda x: x + (x - x.detach()) * 0.05), ['writing']))
 test('a wrong state', not look(changed(state=lambda x: x * 1.05), ['writing']))
 test('... which training does not use', look(changed(state=lambda x: x * 1.05), ['training']))
-test('numbers that change by 0.2% now and then: near enough to the plain version, but not the same every time', not look(changed(now_and_then), ['training']))
-test('... also in writing', not look(changed(state=now_and_then), ['writing']))
+test('a few numbers that change now and then: near enough to the plain version, but not the same every time', not look(changed(now_and_then), ['training']))
+test('... also in the state', not look(changed(state=now_and_then), ['writing']))
+test('... on an A100 only the difference from the plain version counts, as before', look(changed(now_and_then), both, blackwell=False)
+     and not look(changed(lambda x: x * 1.05), ['training'], blackwell=False))
+test('wrong only when a text is read without any state, as a teacher does it', not look(only_reading, ['writing']))
+test('wrong in the middle of a long text, right at its end', not look(in_the_middle, ['writing']))
 test('something that is not a number', not look(changed(one_nan), ['training']))
 
 # ---- what main() keeps, and what it answers
@@ -95,12 +119,14 @@ with tempfile.TemporaryDirectory() as t:
     test('wrong numbers: exit code 3', main('16/16', 'training')[0] == 3)
     answer = True
     test('... from then on, also when it looks right the next time', main('16/16', 'training') == (3, []) and main('16/16', 'writing', '--once') == (3, []))
+    test('... and train-check and the judge training, which call right() themselves, hear the same', not k.right(16, 16, ['training']) and k.right(16, 48, ['training']))
 
 # ---- the functions the training really uses. Without a card transformers takes the plain version, so nothing can differ
 if sys.platform == 'linux' or find_spec('fla'):
     import importlib
     k = importlib.reload(k)
-    test('in transformers it finds the compiled version and the plain one', k.check(16, 16, both, 'cpu', ((1, 100),)) and k.check(16, 48, both, 'cpu', ((2, 70),)))
+    test('in transformers it finds the compiled version and the plain one',
+         k.check(16, 16, both, 'cpu', ((1, 100),), blackwell=True) and k.check(16, 48, both, 'cpu', ((2, 70),), blackwell=True))
     with tempfile.TemporaryDirectory() as t:
         for name, settings, wanted in (('the heads from the folder of a model', dict(model_type='qwen3_5', text_config=dict(linear_num_value_heads=48)), [16, 48]),
                                        ('... of a model for texts only', dict(model_type='qwen3_5_text', linear_num_value_heads=16), [16, 16]),
