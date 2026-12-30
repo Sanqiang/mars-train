@@ -70,6 +70,12 @@ def in_the_middle(*args, **kw):
     return a, b
 
 
+def after_the_prompt(*args, **kw):
+    """Only the state that the first part of a text leaves is wrong. The second part, which starts from it, soon forgets that."""
+    a, b = plain(*args, **kw)
+    return a, b if b is None or kw.get('initial_state') is not None else b * 1.04
+
+
 def one_nan(x):
     x = x.clone()
     x[0, 0, 0, 0] = float('nan')
@@ -80,7 +86,7 @@ k.version = lambda name: 'of this test'
 torch.manual_seed(0)
 size = k.DIM
 k.DIM, small = 8, ((1, 40), (3, 17))
-look = lambda f, what, heads=(2, 6), blackwell=True: k.check(*heads, what, 'cpu', small, lambda name: (f, plain), blackwell)
+look = lambda f, what, heads=(2, 6), blackwell=True, shapes=small: k.check(*heads, what, 'cpu', shapes, lambda name: (f, plain), blackwell)
 both = ['training', 'writing']
 for heads in (2, 2), (2, 6):
     test(f'{heads[0]}/{heads[1]} heads: the plain version agrees with itself', look(plain, both, heads))
@@ -96,6 +102,7 @@ test('... on an A100 only the difference from the plain version counts, as befor
      and not look(changed(lambda x: x * 1.05), ['training'], blackwell=False))
 test('wrong only when a text is read without any state, as a teacher does it', not look(only_reading, ['writing']))
 test('wrong in the middle of a long text, right at its end', not look(in_the_middle, ['writing']))
+test('only the state after the first part is wrong', look(plain, ['writing'], shapes=((1, 600),)) and not look(after_the_prompt, ['writing'], shapes=((1, 600),)))
 test('something that is not a number', not look(changed(one_nan), ['training']))
 
 # ---- what main() keeps, and what it answers
