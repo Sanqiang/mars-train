@@ -9,18 +9,24 @@ ghcr.io/sanqiang/mars-train:latest
 | 训练 | 怎么启动 | 上过显卡吗 |
 |---|---|---|
 | 裁判 SFT：Qwen3.8-27B 加 LoRA | `bash /notebooks/judge_data/start_sft.sh` | 在 A100 上跑过 281 步（一共 576 步） |
-| GRPO 和其他 RL 算法：Qwen3.5-2B 写会议摘要 | `bash /notebooks/rl/meeting/run_rl.sh grpo` | **还没有**。这是重写过的程序，设置和跑完的 v2r1 一样 |
+| GRPO 和其他 RL 算法：Qwen3.5-2B 写会议摘要 | `bash /notebooks/rl/meeting/run_rl.sh grpo` | **程序还没有**，它是重写过的，设置和跑完的 v2r1 一样。环境上过：别的程序用它在 RTX PRO 6000 上训练过 64 步 |
 
-- **版本和当初一样**：Python 3.11.7、torch 2.10.0（CUDA 12.8）、vLLM 0.19.1、transformers 5.27.1。W&B 记下了那两次训练各装了什么：GRPO 197 个包，裁判 SFT 199 个包，镜像里逐个对过，没有差别。
+- **版本和当初一样**：Python 3.11.7、torch 2.10.0（CUDA 12.8）、vLLM 0.19.1、transformers 5.27.1。W&B 记下了那两次训练各装了什么：GRPO 197 个包，裁判 SFT 199 个包，镜像里逐个对过，没有差别。只有 RTX PRO 6000 例外，见下面。
 - **为什么有两套环境**：27B 必须用 flash-linear-attention 0.6.0，GRPO 用的是 0.6.1。它们在 `/tmp/judge-sft` 和 `/tmp/mixed-grpo`，启动脚本自己会用对。
 
 ## 用什么显卡，去哪里租
 
 | 显卡 | 行不行 |
 |---|---|
-| A100，80 GB（SXM4、PCIE） | 行。裁判 SFT 在上面跑过 281 步 |
-| RTX PRO 6000 Blackwell，96 GB（Workstation、Server、Max-Q） | 应该行：镜像里编译好的显卡程序，打包时逐个查过，都能给它用（有一个要在第一次用时现场编译，会慢一些）。**还没在真卡上跑过** |
+| A100，80 GB（SXM4、PCIE） | 行。两次训练都是在它上面跑的 |
+| RTX PRO 6000 Blackwell，96 GB（Workstation、Server、Max-Q） | 行，要换上更新的 Triton，镜像会自己换。GRPO 那套环境在真卡上用过，裁判那套**还没有** |
 | 别的 | 训练脚本会拒绝启动 |
+
+**RTX PRO 6000 为什么要换 Triton**：Triton 在机器上现场编译模型的计算核心。两次训练用的 3.6.0 对这种卡来说[太旧](https://github.com/fla-org/flash-linear-attention/blob/main/INSTALL.md)，可能中途报错，也可能[悄悄算错](https://github.com/triton-lang/triton/issues/10590)。
+
+- 第一次开机时，镜像看到这种卡就自己换：GRPO 那套换成 3.9.0，裁判那套换成 3.8.0（它验证用的 vLLM 在 3.9.0 上编译不了）。安装包在镜像里，几十秒。
+- 训练前，脚本会先核对显卡算得对不对。第一次要几分钟，不对就不训练。
+- `20261229` 开头的旧标签没有这一步，别在这种卡上用。
 
 一次训练用一块卡。机器上有几块时用第一块；想用另一块，在命令前面加 `CUDA_VISIBLE_DEVICES=1`。
 
@@ -76,7 +82,7 @@ docker exec -it mars bash
 
 | 命令 | 做什么 |
 |---|---|
-| `train-check` | 查环境、显卡、硬盘、数据、断点、密钥，看还缺什么。有显卡时会真的算一小段。不花钱 |
+| `train-check` | 查环境、显卡、硬盘、数据、断点、密钥，看还缺什么。有显卡时会真的算一小段，RTX PRO 6000 上第一次要几分钟。不花钱 |
 | `train-data` | 从你的 B2 把 RL 训练的会议数据和关键事实清单下载到 `/storage`，已经有的不再下载 |
 | `train-data rollouts` | 从你的 W&B 下载 v2r1 的旧摘要和评分（438 MB）。DPO 等用 `run_offline.sh` 的算法才要 |
 | `train-data model` | 从你的 B2 下载 v2r1 最好的模型。想接着它往下训练时才要。后面加别的训练的名字，就下载那个训练的 |
@@ -101,7 +107,8 @@ docker exec -it mars bash
 打包时自动检查，有一项不过就不会发布：
 
 - 每个包的版本和文件指纹，能不能加载，编译器能不能用。
-- 编译好的显卡程序，A100 和 RTX PRO 6000 都能用。
+- 装在镜像里的显卡程序，A100 和 RTX PRO 6000 都能用。
+- 装作有一块 RTX PRO 6000：断网也能换上更新的 Triton，训练和验证用到的计算核心都能为它编译，也放得下。
 - 断网时，两种训练的准备脚本都能走完，不用再装任何东西。
 - RL 代码的全部单元测试，再用很小的假模型把 `train_rl.py` 从头训练一遍。
 - 裁判 SFT 读数据、分词、排训练计划、算验证分数。
@@ -110,5 +117,6 @@ docker exec -it mars bash
 
 **还没试过的：**
 
-- 真正的显卡训练。GitHub 的机器没有显卡，每换一种机器，先运行 `train-check`，它会真的算一小段。
-- 真的在 vast.ai、clore.ai 和 Paperspace 上开机，从真的 B2 和 W&B 下载，把断点存到 B2 再换一台机器接着跑。填法来自它们的官方文档和公开的程序。
+- 用这里的程序真的训练。GitHub 的机器没有显卡，每换一种机器，先运行 `train-check`，它会真的算一小段。
+- 裁判 SFT 用 RTX PRO 6000。
+- 在 clore.ai 和 Paperspace 上开机，从真的 B2 和 W&B 下载，把断点存到 B2 再换一台机器接着跑。填法来自它们的官方文档和公开的程序。vast.ai 上开过一次：能进去，`train-check` 也能用。

@@ -57,6 +57,13 @@ RUN uv pip install --python /opt/venvs/jupyter/bin/python --exclude-newer 2026-1
     rm -rf /opt/uv-cache
 ENV PATH=/opt/venvs/jupyter/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+# RTX PRO 6000 要用更新的 Triton：上面装的 3.6.0 对它来说太旧，可能悄悄算错。A100 仍然用训练时的 3.6.0。
+# 所以这里只放安装包，开机时看到是哪种显卡再换（image/train-prepare），启动脚本也会找到这里来。两套环境要的版本不同，原因见 锁定版本.py
+COPY env/6-blackwell-grpo.txt env/6-blackwell-judge-sft.txt /opt/env/
+RUN for env in grpo judge-sft; do \
+      pip download --no-deps --require-hashes --only-binary :all: --no-cache-dir --progress-bar off -d /opt/blackwell/$env -r /opt/env/6-blackwell-$env.txt; \
+    done
+
 # 先把 Python 文件编译好：不然每次开新机器，第一次加载都要多等
 RUN for env in grpo judge-sft jupyter; do /opt/venvs/$env/bin/python -m compileall -q -j 0 /opt/venvs/$env/lib/python3.11/site-packages > /dev/null || true; done
 
