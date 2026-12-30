@@ -19,14 +19,14 @@ ghcr.io/sanqiang/mars-train:latest
 | 显卡 | 行不行 |
 |---|---|
 | A100，80 GB（SXM4、PCIE） | 行。两次训练都是在它上面跑的 |
-| RTX PRO 6000 Blackwell，96 GB（Workstation、Server、Max-Q） | 行，要换上更新的 Triton，镜像会自己换。GRPO 那套环境在真卡上用过，裁判那套**还没有** |
+| RTX PRO 6000 Blackwell，96 GB（Workstation、Server、Max-Q） | 行，要换上更新的 Triton，镜像会自己换。GRPO 那套环境换成 3.9.0 以后，在真卡上用过；裁判那套**还没有** |
 | 别的 | 训练脚本会拒绝启动 |
 
 **RTX PRO 6000 为什么要换 Triton**：Triton 在机器上现场编译模型的计算核心。两次训练用的 3.6.0 对这种卡来说[太旧](https://github.com/fla-org/flash-linear-attention/blob/main/INSTALL.md)，可能中途报错，也可能[悄悄算错](https://github.com/triton-lang/triton/issues/10590)。
 
 - 第一次开机时，镜像看到这种卡就自己换：GRPO 那套换成 3.9.0，裁判那套换成 3.8.0（它验证用的 vLLM 在 3.9.0 上编译不了）。安装包在镜像里，几十秒。
 - 训练前，脚本会先核对显卡算得对不对。第一次要几分钟，不对就不训练。
-- `20261229` 开头的旧标签没有这一步，别在这种卡上用。`/notebooks` 是从那时留下来的话，里面的旧代码也没有：先把 `rl` 和 `judge_data` 两个文件夹改名，再运行 `train-prepare`。
+- `20261229` 开头的旧标签没有这一步，别在这种卡上用。`/notebooks` 是从那时留下来的话，里面的旧代码也没有：先把 `rl` 和 `judge_data` 两个文件夹改名，再运行 `train-prepare`。自己的机器上，存着的 `latest` 也可能还是那天的：先运行 `docker pull ghcr.io/sanqiang/mars-train:latest`，删掉旧容器重新启动，再改名。
 
 一次训练用一块卡。机器上有几块时用第一块；想用另一块，在命令前面加 `CUDA_VISIBLE_DEVICES=1`。
 
@@ -65,7 +65,7 @@ jupyter lab --allow-root --ip=0.0.0.0 --no-browser --ServerApp.trust_xheaders=Tr
 机器要有上面那两种显卡之一、NVIDIA 驱动 570 或更新、Docker 和 NVIDIA Container Toolkit。先启动，再进去：
 
 ```bash
-docker run -d --name mars --gpus all --shm-size=16g -v /data/storage:/storage -v /data/notebooks:/notebooks -v /data/tmp:/tmp --env-file keys.env ghcr.io/sanqiang/mars-train:latest
+docker run -d --pull always --name mars --gpus all --shm-size=16g -v /data/storage:/storage -v /data/notebooks:/notebooks -v /data/tmp:/tmp --env-file keys.env ghcr.io/sanqiang/mars-train:latest
 ```
 
 ```bash
