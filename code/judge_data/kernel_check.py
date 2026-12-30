@@ -24,8 +24,8 @@ REPEATS = 5
 LIMIT = 0.03          # largest relative difference from the plain version. The compiled one computes in BF16, the plain one in FP32: 0.006 is usual
 LIMIT_REPEATS = 1e-6  # the same between two runs on the same input, only for Blackwell cards. 0 is usual: nothing in these programs is added up in a
                       # random order. The race in that issue changed 0.05% of the numbers each time, which makes some 1e-4
-SHAPES = (1, 1000), (3, 333)                 # texts and tokens
-LARGE_SHAPES = (8, 3000), (1, 25000)         # only on Blackwell cards: the race shows when there is more to do at once than the card has units (188), in a long loop
+SHAPES = (1, 960), (3, 333)                  # texts and tokens. For numbers that 16 divides Triton makes a program of their own, so there are both kinds
+LARGE_SHAPES = (8, 3200), (1, 25000)         # only on Blackwell cards: the race shows when there is more to do at once than the card has units (188), in a long loop
 
 
 def both(name):
@@ -119,8 +119,9 @@ def check(key_heads, value_heads, what, device='cuda', shapes=None, versions=bot
 
             def parts():
                 first, state = once(used, before, keep=True)
-                return [first, *once(used, after, state=state, keep=True)]
-            compare('... in two parts, the second from the state of the first', parts, [out[:, :cut], out[:, cut:], last])
+                return [first, state, *once(used, after, state=state, keep=True)]
+            half = once(plain, before, keep=True)[1]  # compared by itself: the second part soon forgets what is wrong in it
+            compare('... in two parts, the second from the state of the first', parts, [out[:, :cut], half, out[:, cut:], last])
         used, plain = versions('torch_recurrent_gated_delta_rule')
         inputs, start = numbers(64, 100), torch.randn(64, value_heads, DIM, DIM, device=device) * 0.1
 

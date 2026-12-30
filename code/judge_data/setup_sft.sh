@@ -44,7 +44,8 @@ fi
 if ! python -c 'import sys; from importlib.metadata import distribution; d = distribution("triton"); assert d.version == sys.argv[1] and d.read_text("INSTALLER")' "$triton" 2>/dev/null; then
   stamp "triton $triton for this card"
   wheel=$(compgen -G "/opt/blackwell/*/triton-$triton-*.whl") || wheel="triton==$triton"  # the Docker image has it on its disk
-  uv pip install -q --no-deps --reinstall-package triton "$wheel"
+  rm -rf "$V"/lib/python3*/site-packages/{triton,triton-*.dist-info}  # uv would leave a part of the old one behind when it is interrupted at that
+  uv pip install -q --no-deps "$wheel"
 fi
 python - <<'P'
 import importlib.metadata as m
