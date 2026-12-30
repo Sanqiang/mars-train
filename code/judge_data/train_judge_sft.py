@@ -202,48 +202,12 @@ def valid_loss(judge, valid):
 
 
 def kernel_check(config):
-    """The compiled linear-attention kernel against the plain PyTorch version in transformers: same output, same gradients?
-    Old Triton versions crash on this model's head counts, so a silent error has to be ruled out as well."""
-    import importlib.metadata as meta, torch
-    from transformers.models.qwen3_5 import modeling_qwen3_5 as m
+    """The compiled linear attention against the plain PyTorch version in transformers: the same output and gradients, every time? See kernel_check.py."""
+    import kernel_check as k
     c = getattr(config, 'text_config', config)
-    fast, plain, compiled, todo, seen = m.torch_chunk_gated_delta_rule, None, None, [m.torch_chunk_gated_delta_rule], set()
-    while todo:  # the decorators keep both versions in their closures
-        x = todo.pop()
-        if id(x) in seen or not callable(x):
-            continue
-        seen.add(id(x))
-        code = getattr(x, '__code__', None)
-        if code and code.co_name == 'torch_chunk_gated_delta_rule' and code.co_filename == m.__file__:
-            plain = x
-        if str(getattr(x, '__module__', '')).startswith('fla.') and getattr(x, '__name__', '') == 'chunk_gated_delta_rule':
-            compiled = x
-            continue
-        for cell in getattr(x, '__closure__', None) or ():
-            try:
-                todo.append(cell.cell_contents)
-            except ValueError:
-                pass
-        todo += list(getattr(x, '__dict__', {}).values()) + ([type(x).forward] if isinstance(x, torch.nn.Module) else [])
-    assert plain and compiled, 'the compiled kernel is not in use'
-    torch.manual_seed(3)
-    kh, vh, kd, vd, worst = c.linear_num_key_heads, c.linear_num_value_heads, c.linear_key_head_dim, c.linear_value_head_dim, 0.0
-    for size, length in ((1, 1000), (3, 333)):
-        make = lambda *shape: torch.randn(size, length, *shape, device='cuda', dtype=torch.bfloat16)
-        inputs = [make(kh, kd), make(kh, kd), make(vh, vd), -torch.nn.functional.softplus(make(vh).float()) * 0.05, make(vh).sigmoid()]
-        pull = torch.randn(size, length, vh, vd, device='cuda')
-        results = []
-        for f in (fast, plain):
-            xs = [x.detach().clone().requires_grad_() for x in inputs]
-            out = f(xs[0], xs[1], xs[2], g=xs[3], beta=xs[4], initial_state=None, output_final_state=False, use_qk_l2norm_in_kernel=True)[0]
-            (out.float() * pull).sum().backward()
-            results.append([out.detach().float()] + [x.grad.float() for x in xs])
-        off = [((a - b).norm() / b.norm()).item() for a, b in zip(*results)]
-        worst = max(worst, *off)
-        print(f'kernel check {size} x {length} tokens, {kh}/{vh} heads: relative difference of output, q, k, v, gate, beta ' + ' '.join(f'{x:.4f}' for x in off), flush=True)
-    print(f'kernel check: triton {meta.version("triton")}, fla {meta.version("fla-core")}, largest difference {worst:.4f}', flush=True)
-    if not worst < 0.03:
-        sys.exit('the compiled kernel does not agree with the plain version: nothing done')
+    assert c.linear_key_head_dim == c.linear_value_head_dim == k.DIM
+    if not k.check(c.linear_num_key_heads, c.linear_num_value_heads, ['training']):
+        sys.exit('the compiled linear attention computes wrong numbers on this card: nothing done')
 
 
 def probe(judge, data, valid, steps, cfg):

@@ -247,6 +247,7 @@ def merge(adapter, base, out, prefix='model.language_model.'):
 
 class Engine:
     def __init__(self, model, samples, seqs, share):
+        from importlib.metadata import version
         from tokenizers import Tokenizer
         from vllm import LLM
         self.tok, self.seqs, self.share = Tokenizer.from_file(TOKENIZER), seqs, share
@@ -255,7 +256,7 @@ class Engine:
         self.ids = dict(zip([s['id'] for s in samples], [e.ids for e in self.tok.encode_batch([prompt_text(s['messages']) for s in samples], add_special_tokens=False)]))
         self.llm = LLM(model=str(model), tokenizer=str(model), dtype='bfloat16', max_model_len=max(map(len, self.ids.values())) + 6100,
                        gpu_memory_utilization=0.92, max_num_seqs=seqs, limit_mm_per_prompt=dict(image=0, video=0), enable_prefix_caching=True, seed=0,
-                       disable_log_stats=False)
+                       disable_log_stats=False, enforce_eager=version('triton') != '3.6.0')  # PyTorch 2.10 compiles with 3.6.0; a Blackwell card has a newer one
         cache = self.llm.llm_engine.vllm_config.cache_config
         self.block, self.room = cache.block_size, int(0.95 * (cache.num_gpu_blocks or 440))
 
