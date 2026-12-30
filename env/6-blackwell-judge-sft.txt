@@ -1,0 +1,2 @@
+triton==3.8.0 \
+    --hash=sha256:68988ac85d5e7086baeda0ddc175af9667db7529b3c5e11a5c0601b8bef2200a
