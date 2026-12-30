@@ -26,6 +26,7 @@ if [[ -d "$NEWER" && ! -e "$VENVS/.card" ]]; then
       wheel=$(compgen -G "$NEWER/$env/triton-*.whl") version=$(sed 's/.*triton-\([0-9.]*\)-.*/\1/' <<< "$wheel")
       compgen -G "$VENVS/$env/lib/python3*/site-packages/triton-$version.dist-info/INSTALLER" > /dev/null && continue  # 装完最后才写的文件：装到一半被打断，就重装
       echo "这种显卡（${card%%$'\n'*}）要用更新的 Triton：给环境 $env 换上 $version，要几十秒"
+      rm -rf "$VENVS/$env"/lib/python3*/site-packages/{triton,triton-*.dist-info}  # 旧的先删干净。让 uv 删的话，删到一半被打断会留下半个旧版，以后认不出装的是哪一版
       uv pip install -q --python "$VENVS/$env/bin/python" --offline --no-cache --no-deps "$wheel" || { echo "没能给环境 $env 换上 Triton $version" >&2; card=; }
     done
   fi
@@ -40,8 +41,8 @@ for path in "$CODE"/*; do
     if cp -r "$path" "$there.part" && mv "$there.part" "$there"; then echo "已放好代码：$there"; else echo "没能复制到 $there" >&2; fi
   elif ! diff -rq -x __pycache__ -x '*.log' "$path" "$there" > /dev/null 2>&1; then
     say "$there 和镜像里的不完全一样，没有动它（镜像里的那份在 $path）"
-    if grep -qs 'RTX PRO' "$VENVS/.card" && grep -rqs blackwell "$path" && ! grep -rqs blackwell "$there"; then
-      echo "注意：$there 是旧镜像留下的代码。它会把 Triton 换回旧版，在这种显卡上可能悄悄算错。训练前先把这个文件夹改名，再运行 train-prepare" >&2
+    if grep -rqs blackwell "$path" && ! grep -rqs blackwell "$there" && [[ "$(cat "$VENVS/.card" 2>/dev/null; timeout 20 nvidia-smi -L 2>/dev/null)" == *'RTX PRO'* ]]; then
+      echo "注意：$there 是旧镜像留下的代码。它会把 Triton 换回旧版，在 RTX PRO 6000 上可能悄悄算错。训练前先把这个文件夹改名，再运行 train-prepare" >&2
     fi
   fi
 done

@@ -11,12 +11,13 @@ warnings.filterwarnings('ignore')
 
 
 def card(what):
-    """问 nvidia-smi 要用的那块卡。没有显卡就是空的。"""
+    """问 nvidia-smi 要用的那块卡。没有显卡，或者它出错了（错误信息也写在 stdout 里），就是空的。"""
     try:
-        return subprocess.run(['nvidia-smi', '-i', os.environ.get('CUDA_VISIBLE_DEVICES') or '0', f'--query-gpu={what}', '--format=csv,noheader,nounits'],
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30).stdout.strip()
+        answer = subprocess.run(['nvidia-smi', '-i', os.environ.get('CUDA_VISIBLE_DEVICES') or '0', f'--query-gpu={what}', '--format=csv,noheader,nounits'],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return ''
+    return '' if answer.returncode else answer.stdout.strip()
 
 
 kept = Path('/opt/venvs/.card')  # 开机时 train-prepare 记下的显卡
